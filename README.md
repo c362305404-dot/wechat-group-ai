@@ -39,8 +39,8 @@
 ---
 
 <div align="center">
-  <img src="./docs/images/hero-agent.png" alt="深度思考 Agent 自动检索群聊、识别图片 OCR 并生成台账与 Excel" width="100%" />
-  <p><sub>▲ 实机界面：后台隐身持续同步群聊 · 深度思考 Agent 5 步自主查旧台账、读图读文件、去重更新并一键导出 Excel</sub></p>
+  <img src="./docs/images/demo.gif" alt="微信群 AI 助手 v2.0 22 秒核心功能演示" width="100%" />
+  <p><sub>▲ 22 秒速览：后台藏身监听 · 5 步深度思考 Agent · 二手闲置台账 · 零 Cron 定时任务 · 6 大模型极简配置（<a href="https://github.com/c362305404-dot/wechat-group-ai/releases/download/v2.0.0/WeChatGroupAI-Demo-v2.0.0.mp4">下载 1080p 高清原片</a>）</sub></p>
 </div>
 
 ## 为什么做这个项目？
@@ -67,6 +67,10 @@
 - 输入框自由切换 **「⚡ 快速模式」**（秒级爬楼总结）与 **「✦ 深度思考 Agent」**（多步自主推理）。
 - Agent 内置 5 个本地工具：`query_messages`（跨天关键词检索）、`read_media_detail`（深读文件正文与图片 OCR）、`read_ledger`（读取历史台账对比）、`upsert_ledger`（去重更新持久化台账）、`export_csv`（自动生成带 UTF-8 BOM 的 Excel 表格）。
 - 全程可视化展示每一步思考轨迹，结果自带结构化表格、状态标签与一键复制/导出按钮。
+
+<div align="center">
+  <img src="./docs/images/hero-agent.png" alt="深度思考 Agent 自动检索群聊、识别图片 OCR 并生成台账与 Excel" width="96%" />
+</div>
 
 ### 3. 定时收集任务 + 持久化台账（杀手级场景）
 内置 **3 套高频开箱模板**，支持按「每天定点 / 每周几 / 每隔 N 小时」静默运行，完成后自动更新台账并弹出 Windows 原生桌面通知：

@@ -37,8 +37,8 @@
 ---
 
 <div align="center">
-  <img src="./docs/images/hero-agent.png" alt="WeChat Group AI Multi-Step Deep Thinking Agent" width="100%" />
-  <p><sub>▲ Live Desktop App: Background stealth sync · 5-step Deep Thinking Agent reading chat history, image OCR &amp; existing ledgers to produce deduplicated tables &amp; Excel exports</sub></p>
+  <img src="./docs/images/demo.gif" alt="WeChat Group AI v2.0 22-Second Feature Walkthrough" width="100%" />
+  <p><sub>▲ 22s Walkthrough: Stealth background sync · 5-step Deep Thinking Agent · Persistent ledgers · Zero-cron schedules · 6-provider setup (<a href="https://github.com/c362305404-dot/wechat-group-ai/releases/download/v2.0.0/WeChatGroupAI-Demo-v2.0.0.mp4">Download 1080p MP4</a>)</sub></p>
 </div>
 
 ## Why WeChat Group AI?
