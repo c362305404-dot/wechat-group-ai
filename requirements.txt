@@ -1,0 +1,6 @@
+# Core client runs almost entirely on Python 3.10+ standard library.
+# pypdf enables local extraction of PDF attachments from WeChat groups.
+pypdf>=4.0.0
+
+# Optional (for building standalone Windows executable):
+# pyinstaller>=6.0.0

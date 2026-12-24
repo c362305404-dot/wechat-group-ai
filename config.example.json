@@ -1,0 +1,20 @@
+{
+  "port": 8765,
+  "poll_interval_sec": 2.0,
+  "default_scope": "today",
+  "max_context_messages": 300,
+  "groups": [],
+  "settings": {
+    "auto_dock_windows": false,
+    "notify_enabled": true,
+    "enable_ocr": true
+  },
+  "llm": {
+    "provider": "deepseek",
+    "protocol": "openai",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "api_key": "",
+    "temperature": 0.2
+  }
+}

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Build & Packaging
+build*/
+dist*/
+release/
+*.spec
+
+# Runtime user data & secrets (NEVER commit)
+user_data/
+config.json
+*.jsonl
+*.csv
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
+*.tmp

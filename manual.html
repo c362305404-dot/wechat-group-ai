@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>微信群 AI 助手 · 小白 3 分钟操作手册</title>
+  <style>
+    :root {
+      --bg: #F5F5F7;
+      --card: #FFFFFF;
+      --text: #1D1D1F;
+      --sub: #6E6E73;
+      --border: rgba(0, 0, 0, 0.08);
+      --blue: #0071E3;
+      --blue-soft: rgba(0, 113, 227, 0.09);
+      --green: #166534;
+      --green-soft: rgba(52, 199, 89, 0.14);
+      --amber: #8A5300;
+      --amber-soft: rgba(255, 159, 10, 0.15);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 36px 20px 72px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    .hero {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    .hero-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--blue);
+      background: var(--blue-soft);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .hero h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.025em; margin-bottom: 8px; }
+    .hero p { font-size: 15px; color: var(--sub); }
+
+    .card {
+      background: var(--card);
+      border-radius: 20px;
+      padding: 26px 28px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.04), 0 0 1px rgba(0, 0, 0, 0.06);
+    }
+    .step-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .step-badge {
+      padding: 3px 11px;
+      border-radius: 999px;
+      background: var(--text);
+      color: #FFF;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .step-head h2 { font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
+    p.desc { font-size: 14.5px; color: var(--sub); margin-bottom: 14px; }
+
+    .callout {
+      border-radius: 12px;
+      padding: 12px 15px;
+      font-size: 13.5px;
+      margin-top: 12px;
+    }
+    .callout.green { background: var(--green-soft); color: var(--green); }
+    .callout.amber { background: var(--amber-soft); color: var(--amber); }
+
+    .visual-box {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: #FAFAFC;
+      padding: 16px;
+      margin: 14px 0;
+    }
+    .mock-wx {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 12px;
+      align-items: center;
+    }
+    .mock-list {
+      background: #EAEAEA;
+      border-radius: 10px;
+      padding: 8px;
+      font-size: 12.5px;
+    }
+    .mock-row {
+      padding: 7px 9px;
+      border-radius: 7px;
+      margin-bottom: 4px;
+      color: var(--sub);
+    }
+    .mock-row.focus {
+      background: #FFF;
+      color: var(--text);
+      font-weight: 600;
+      border: 2px solid var(--blue);
+      box-shadow: 0 2px 8px rgba(0, 113, 227, 0.16);
+    }
+    .mock-pop {
+      background: #FFF;
+      border: 1.5px dashed var(--blue);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 13px;
+    }
+    .mock-pop .mock-title { color: var(--blue); font-weight: 600; display: block; margin-bottom: 4px; }
+
+    .num-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+    .num-list li {
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+      font-size: 14px;
+    }
+    .num-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--blue);
+      color: #FFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    a.link { color: var(--blue); font-weight: 500; text-decoration: none; }
+    a.link:hover { text-decoration: underline; }
+
+    .prompt-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .prompt-item {
+      border: 1px solid var(--border);
+      background: #FAFAFC;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .prompt-item .tag { font-size: 11.5px; font-weight: 600; color: var(--blue); }
+    .prompt-item .say { font-size: 13.5px; color: var(--text); font-weight: 500; }
+    .copy-btn {
+      align-self: flex-start;
+      border: 1px solid var(--border);
+      background: #FFF;
+      color: var(--sub);
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--blue); color: var(--blue); }
+
+    .qa-list { display: flex; flex-direction: column; gap: 12px; }
+    .qa-item { border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    .qa-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .qa-q { font-size: 14.5px; font-weight: 600; margin-bottom: 4px; }
+    .qa-a { font-size: 13.5px; color: var(--sub); }
+
+    @media (max-width: 680px) {
+      .mock-wx, .prompt-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="hero-badge">零代码 · 3 分钟上手</div>
+      <h1>微信群 AI 助手 · 操作手册</h1>
+      <p>帮电脑微信自动整理群消息、统计表格、梳理待办，只读不乱发，人人都能用。</p>
+    </header>
+
+    <!-- Pre-check -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-badge">开始前 10 秒</span>
+        <h2>确认电脑微信是 4.0 及以上版本</h2>
+      </div>
+      <p class="desc">本软件依赖新版电脑微信的原生界面接口。如果你的电脑微信还是旧版 3.9，请先升级（聊天记录会完整保留）。</p>
+      <div class="callout amber">
+        如何判断：打开电脑微信 → 左下角三条横线「设置」→「关于微信」，版本号为 <strong>4.0.x / 4.2.x</strong> 即符合要求。若低于 4.0，请前往 <a class="link" href="https://pc.weixin.qq.com/" target="_blank">微信官网下载新版 ↗</a>。
+      </div>
+    </section>
+
+    <!-- Minute 1 -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-badge">第 1 分钟</span>
+        <h2>选一个微信群，并学会「双击弹小窗」</h2>
+      </div>
+      <ol class="num-list">
+        <li><span class="num-dot">1</span><div>安装完成后，双击桌面 <strong>「微信群 AI 助手」</strong> 图标打开客户端。</div></li>
+        <li><span class="num-dot">2</span><div>软件会自动列出你电脑微信里的群，直接<strong>点一下目标群名字</strong>，看到绿色 <strong>「已连上」</strong> 后点「保存并下一步」。</div></li>
+      </ol>
+
+      <div class="visual-box">
+        <div class="mock-wx">
+          <div class="mock-list">
+            <div class="mock-row">文件传输助手</div>
+            <div class="mock-row focus">目标微信群（双击这里）</div>
+            <div class="mock-row">其他同事聊天</div>
+          </div>
+          <div class="mock-pop">
+            <div class="mock-title">最稳用法：双击弹小窗 + 一键「后台藏身」</div>
+            在电脑微信左侧列表<strong>双击目标群</strong>弹出独立小窗（别最小化），然后点击本软件顶栏的 <strong>「后台藏身」</strong>（或在设置里开启自动置底），小窗会自动藏到所有办公窗口最底层——完全不挡屏幕、不抢鼠标，24 小时持续同步文字、文件与图片。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Minute 2 -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-badge">第 2 分钟</span>
+        <h2>领取一个免费 AI 密钥并粘贴进来</h2>
+      </div>
+      <p class="desc">软件本身完全免费，由你自己的 AI 账号完成分析。推荐新手优先选 <strong>智谱清言（免费额度）</strong> 或 <strong>DeepSeek（极省钱）</strong>，按下面 3 步操作：</p>
+      <ol class="num-list">
+        <li><span class="num-dot">1</span><div>在客户端第 2 步点击 <strong>「去官网领密钥 ↗」</strong>（<a class="link" href="https://open.bigmodel.cn/usercenter/apikeys" target="_blank">智谱清言入口</a> 或 <a class="link" href="https://platform.deepseek.com/api_keys" target="_blank">DeepSeek 入口</a>），用手机号登录。</div></li>
+        <li><span class="num-dot">2</span><div>点击网页上的 <strong>「添加新的 API Key / 创建 API Key」</strong>，随便起个名字（如“微信助手”），然后点 <strong>「复制」</strong>。</div></li>
+        <li><span class="num-dot">3</span><div>回到「微信群 AI 助手」把刚才复制的字符串粘贴进密钥框，点击 <strong>「验证并开始使用」</strong>，变绿后自动进入主界面。</div></li>
+      </ol>
+      <div class="callout green">
+        你的密钥只保存在自己电脑本地，不会上传给作者或任何第三方。
+      </div>
+    </section>
+
+    <!-- Minute 3 -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-badge">第 3 分钟</span>
+        <h2>直接拿来用的 4 句高频提问</h2>
+      </div>
+      <p class="desc">进入主界面后，直接在底部输入框像聊天一样发问即可（默认读<strong>今天</strong>的消息，也可以在话里顺口说“近 3 天 / 本周”）：</p>
+      <div class="prompt-grid">
+        <div class="prompt-item">
+          <span class="tag">一键爬楼总结</span>
+          <span class="say">总结今天群里聊了什么，最后结论是什么</span>
+          <button class="copy-btn" data-copy="总结今天群里聊了什么，最后结论是什么">复制这句</button>
+        </div>
+        <div class="prompt-item">
+          <span class="tag">自动统计制表（可粘 Excel）</span>
+          <span class="say">按人名统计今天大家的报名/房间/费用，做成表格</span>
+          <button class="copy-btn" data-copy="按人名统计今天大家的报名/房间/费用，做成表格">复制这句</button>
+        </div>
+        <div class="prompt-item">
+          <span class="tag">跨天翻查汇总</span>
+          <span class="say">汇总近3天大家讨论的方案变化和最终决定</span>
+          <button class="copy-btn" data-copy="汇总近3天大家讨论的方案变化和最终决定">复制这句</button>
+        </div>
+        <div class="prompt-item">
+          <span class="tag">多轮追问核对</span>
+          <span class="say">把目前还没回复或待确认的人单独列出来</span>
+          <button class="copy-btn" data-copy="把目前还没回复或待确认的人单独列出来">复制这句</button>
+        </div>
+      </div>
+      <div class="callout green">
+        <strong>v2.0 进阶玩法：</strong>输入框下方切到 <strong>「✦ 深度思考」</strong> 可让 AI 自动跨天翻查并建立持续台账；顶部切到 <strong>「定时任务」</strong> 可一键开启二手群/家长群定时收集，到点自动更新台账并弹桌面通知，随时点 <strong>「导出 Excel」</strong> 下载表格。
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="card">
+      <div class="step-head">
+        <span class="step-badge">常见问答</span>
+        <h2>大家最常问的 5 个问题</h2>
+      </div>
+      <div class="qa-list">
+        <div class="qa-item">
+          <div class="qa-q">1. 会封微信账号，或者替我在群里乱发消息吗？</div>
+          <div class="qa-a">不会。软件只通过 Windows 系统辅助接口读取屏幕文字，不修改微信程序、不破解数据库，也绝不往微信群发任何消息。</div>
+        </div>
+        <div class="qa-item">
+          <div class="qa-q">2. 为什么我切去跟别人聊天后，群消息不更新了？</div>
+          <div class="qa-a">如果你只把群开在微信主窗口，切走后软件看不到该群内容。在微信左侧双击该群弹出「独立小窗」即可一直保持同步。</div>
+        </div>
+        <div class="qa-item">
+          <div class="qa-q">3. 我的聊天记录和密钥会被上传给软件作者吗？</div>
+          <div class="qa-a">不会。所有配置和群记录全部存在你本机电脑里；只有当你点击「发送」提问时，软件才会把对应消息发给你自己配置的 AI 官网进行分析。</div>
+        </div>
+        <div class="qa-item">
+          <div class="qa-q">4. 用这个软件需要花钱吗？</div>
+          <div class="qa-a">软件本身开源免费。AI 密钥方面，智谱清言免费模型可直接免费用；DeepSeek 按量计费，日常问几十次通常只要几分钱。</div>
+        </div>
+        <div class="qa-item">
+          <div class="qa-q">5. 能读群里的文件（PDF / Excel / Word）和图片吗？</div>
+          <div class="qa-a">支持！群里的文档文件在电脑微信点开下载后会自动提取正文；群里可见的图片会自动用 Windows 离线中文 OCR 识别文字；大图或外部文档也可直接 <strong>Ctrl+V 贴进输入框</strong>或点左侧 <strong>+</strong> 上传，与群聊一起分析。</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    document.addEventListener("click", async e => {
+      const btn = e.target.closest("[data-copy]");
+      if (!btn) return;
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      btn.textContent = "已复制";
+      setTimeout(() => { btn.textContent = "复制这句"; }, 1400);
+    });
+  </script>
+</body>
+</html>
