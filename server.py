@@ -1,3 +1,4 @@
+import atexit
 import base64
 import json
 import os
@@ -21,9 +22,10 @@ import agent_engine
 import file_parser
 import llm_client
 import scheduler
+import window_cloak
 
 APP_NAME = "WeChatGroupAI"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 # Bundle directory (supports both source run and PyInstaller frozen exe)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -37,7 +39,6 @@ DATA_ROOT = Path(os.environ["WECHAT_GROUP_AI_DATA_DIR"]) if os.environ.get("WECH
 
 CONFIG_TEMPLATE = BUNDLE_DIR / "config.example.json"
 READER_SCRIPT = BUNDLE_DIR / "wechat_reader.ps1"
-DOCK_SCRIPT = BUNDLE_DIR / "window_dock.ps1"
 INDEX_HTML = BUNDLE_DIR / "index.html"
 MANUAL_HTML = BUNDLE_DIR / "manual.html"
 
@@ -52,7 +53,6 @@ OCR_CACHE: dict[str, str] = {}
 OCR_PENDING: set[str] = set()
 AGENT_JOBS: dict[str, dict] = {}
 AGENT_JOBS_LOCK = threading.RLock()
-DOCKED_GROUPS: set[str] = set()
 
 STATE_LOCK = threading.RLock()
 SERVER_REF: ThreadingHTTPServer | None = None
@@ -222,6 +222,8 @@ class GroupStore:
         self.ledgers_file = self.dir / "ledgers.json"
 
         self.mode = "waiting"
+        self.hwnd = 0
+        self.pid = 0
         self.window_title = ""
         self.member_count = ""
         self.last_poll_at = ""
@@ -400,6 +402,8 @@ class GroupStore:
     def ingest(self, snap: dict, ts: str) -> None:
         self.last_poll_at = ts
         self.mode = snap.get("mode") or "unknown"
+        self.hwnd = int(snap.get("hwnd") or 0)
+        self.pid = int(snap.get("pid") or 0)
         self.window_title = snap.get("window_title") or ""
         self.member_count = snap.get("member_count") or ""
 
@@ -534,7 +538,6 @@ class AppState:
         self.last_error = ""
         self.open_chats: list[dict] = []
         self.stores: dict[str, GroupStore] = {}
-        self._last_auto_dock_ts = 0.0
         self.sync_stores_with_config()
 
     def sync_stores_with_config(self) -> None:
@@ -570,32 +573,24 @@ class AppState:
             self.open_chats = open_chats
 
             results = payload.get("results") or {}
-            need_auto_dock = False
             cfg = load_config()
-            auto_dock_on = bool((cfg.get("settings") or {}).get("auto_dock_windows", False))
             gname_map = {g["id"]: g["name"] for g in (cfg.get("groups") or [])}
             for gid, snap in results.items():
                 if gid in self.stores and isinstance(snap, dict):
                     self.stores[gid].ingest(snap, ts)
                     gn = gname_map.get(gid, "")
-                    md = snap.get("mode")
-                    if auto_dock_on and gn and md in ("independent_window", "independent_minimized") and (gn not in DOCKED_GROUPS or md == "independent_minimized"):
-                        need_auto_dock = True
-            if need_auto_dock and (time.time() - self._last_auto_dock_ts > 12):
-                self._last_auto_dock_ts = time.time()
-                def _bg_dock() -> None:
-                    res = run_dock_script("dock", "")
-                    if res.get("ok"):
-                        wins = res.get("windows") or []
-                        if isinstance(wins, str):
-                            wins = [wins]
-                        for gn in gname_map.values():
-                            if any(gn == w or gn in w or w in gn for w in wins):
-                                DOCKED_GROUPS.add(gn)
-                threading.Thread(target=_bg_dock, daemon=True).start()
+                    md = str(snap.get("mode") or "")
+                    hwnd = int(snap.get("hwnd") or 0)
+                    pid = int(snap.get("pid") or 0)
+                    CLOAK.observe_group_window(gid, gn, hwnd, pid, md)
 
 
 STATE = AppState()
+CLOAK = window_cloak.WindowCloakManager(
+    data_root=DATA_ROOT,
+    load_config_fn=load_config,
+    stop_event=STOP_EVENT,
+)
 SCHEDULER = scheduler.TaskScheduler(
     data_root=DATA_ROOT,
     exports_dir=EXPORTS_DIR,
@@ -604,32 +599,6 @@ SCHEDULER = scheduler.TaskScheduler(
     parse_scope_fn=parse_requested_scope,
     stop_event=STOP_EVENT,
 )
-
-
-def run_dock_script(action: str = "dock", target_name: str = "") -> dict:
-    if not DOCK_SCRIPT.exists():
-        return {"ok": False, "error": "缺少窗口挂机辅助脚本"}
-    args = [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        str(DOCK_SCRIPT),
-        "-ConfigPath",
-        str(CONFIG_FILE),
-        "-Action",
-        action,
-    ]
-    if target_name:
-        b64 = base64.b64encode(target_name.encode("utf-8")).decode("ascii")
-        args.extend(["-TargetNameB64", b64])
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, creationflags=creationflags)
-    out = (proc.stdout or "").strip()
-    if not out:
-        return {"ok": False, "error": proc.stderr.strip() or "窗口操作未返回结果"}
-    return json.loads(out.splitlines()[-1])
 
 
 def run_ps_reader(args: list[str], timeout: int = 12) -> dict:
@@ -708,11 +677,13 @@ def probe_wechat_group(group_name: str) -> dict:
             "message": "电脑微信尚未打开，请先启动并登录电脑版微信。",
             "open_chats": [],
         }
-    if mode == "independent_window":
+    if mode in ("independent_window", "independent_minimized"):
         return {
             "connected": True,
             "level": "ok",
             "mode": mode,
+            "hwnd": int(raw.get("hwnd") or 0),
+            "pid": int(raw.get("pid") or 0),
             "window_title": title,
             "member_count": count,
             "visible_count": vis,
@@ -895,7 +866,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     gid = g["id"]
                     st = STATE.stores.get(gid)
                     raw_mode = st.mode if st else "waiting"
-                    eff_mode = "docked_stealth" if (raw_mode == "independent_window" and g["name"] in DOCKED_GROUPS) else raw_mode
+                    eff_mode = CLOAK.get_effective_mode(gid, raw_mode)
                     groups_out.append(
                         {
                             "id": gid,
@@ -943,13 +914,15 @@ class AppHandler(BaseHTTPRequestHandler):
                         "wechat_running": STATE.wechat_running,
                         "legacy_wechat_running": STATE.legacy_wechat_running,
                         "autostart": scheduler.get_autostart_status(),
+                        "cloaked_count": CLOAK.cloaked_count(),
                         "last_poll_at": STATE.last_poll_at,
                         "last_error": STATE.last_error,
                     },
                     "default_scope": cfg.get("default_scope", "today"),
                     "max_context_messages": cfg.get("max_context_messages", 300),
                     "settings": {
-                        "auto_dock_windows": bool((cfg.get("settings") or {}).get("auto_dock_windows", False)),
+                        "auto_dock_windows": bool((cfg.get("settings") or {}).get("auto_dock_windows", True)),
+                        "auto_recloak_on_blur": bool((cfg.get("settings") or {}).get("auto_recloak_on_blur", True)),
                         "notify_enabled": bool((cfg.get("settings") or {}).get("notify_enabled", True)),
                         "enable_ocr": bool((cfg.get("settings") or {}).get("enable_ocr", True)),
                     },
@@ -1010,22 +983,35 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/wechat/dock":
-            action = str(body.get("action") or "dock").strip()
+            action = str(body.get("action") or "cloak").strip()
+            target_gid = str(body.get("group_id") or "").strip()
             target_name = str(body.get("name") or "").strip()
             try:
-                res = run_dock_script(action=action, target_name=target_name)
-                if res.get("ok"):
-                    wins = res.get("windows") or []
-                    if isinstance(wins, str):
-                        wins = [wins]
-                    cfg = load_config()
+                cfg = load_config()
+                if not target_gid and target_name:
                     for g in cfg.get("groups") or []:
-                        gn = g.get("name", "")
-                        if any(gn == w or gn in w or w in gn for w in wins):
-                            if action == "dock":
-                                DOCKED_GROUPS.add(gn)
-                            elif action == "bring_front":
-                                DOCKED_GROUPS.discard(gn)
+                        if g.get("name") == target_name:
+                            target_gid = g.get("id", "")
+                            break
+                # If we haven't captured this group's live HWND yet, do one fast probe
+                if target_gid and action in ("dock", "cloak", "summon", "bring_front"):
+                    st_cur = STATE.stores.get(target_gid)
+                    if not (target_gid in CLOAK.records) and target_name:
+                        pr = probe_wechat_group(target_name)
+                        if pr.get("hwnd") and pr.get("mode") in ("independent_window", "independent_minimized"):
+                            CLOAK.observe_group_window(target_gid, target_name, int(pr["hwnd"]), int(pr.get("pid") or 0), pr["mode"])
+
+                auto_recloak = bool((cfg.get("settings") or {}).get("auto_recloak_on_blur", True))
+                if action in ("dock", "cloak"):
+                    res = CLOAK.cloak_group(target_gid)
+                elif action in ("summon", "bring_front"):
+                    res = CLOAK.summon_group(target_gid, auto_recloak=auto_recloak) if target_gid else CLOAK.restore_all(mark_released=False)
+                elif action == "release":
+                    res = CLOAK.release_group(target_gid, focus=True) if target_gid else CLOAK.restore_all(mark_released=True)
+                elif action == "restore_all":
+                    res = CLOAK.restore_all(mark_released=True)
+                else:
+                    res = {"ok": False, "error": f"不支持的窗口操作：{action}"}
                 self._send_json(res)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)})
@@ -1035,7 +1021,7 @@ class AppHandler(BaseHTTPRequestHandler):
             with STATE_LOCK:
                 cfg = load_config()
                 st_cfg = dict(cfg.get("settings") or {})
-                for key in ("auto_dock_windows", "notify_enabled", "enable_ocr"):
+                for key in ("auto_dock_windows", "auto_recloak_on_blur", "notify_enabled", "enable_ocr"):
                     if key in body:
                         st_cfg[key] = bool(body[key])
                 cfg["settings"] = st_cfg
@@ -1043,8 +1029,10 @@ class AppHandler(BaseHTTPRequestHandler):
             auto_res = {"ok": True}
             if "autostart" in body:
                 auto_res = scheduler.set_autostart(bool(body["autostart"]))
-            if st_cfg.get("auto_dock_windows"):
-                threading.Thread(target=run_dock_script, args=("dock", ""), daemon=True).start()
+            if st_cfg.get("auto_dock_windows", True):
+                CLOAK.cloak_group("")
+            else:
+                CLOAK.restore_all(mark_released=False)
             self._send_json({"ok": bool(auto_res.get("ok", True)), "settings": st_cfg, "autostart": scheduler.get_autostart_status(), "error": auto_res.get("error", "")})
             return
 
@@ -1290,6 +1278,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/groups/delete":
             gid = str(body.get("id", "")).strip()
+            CLOAK.release_group(gid, focus=False)
             with STATE_LOCK:
                 cfg = load_config()
                 cfg["groups"] = [g for g in (cfg.get("groups") or []) if g.get("id") != gid]
@@ -1539,6 +1528,7 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/shutdown":
+            CLOAK.restore_all(mark_released=False)
             self._send_json({"ok": True})
             STOP_EVENT.set()
             if SERVER_REF is not None:
@@ -1598,8 +1588,10 @@ def main() -> None:
             open_client_window(url)
         return
 
+    atexit.register(CLOAK.restore_all)
     t = threading.Thread(target=reader_loop, daemon=True)
     t.start()
+    CLOAK.start()
     SCHEDULER.start()
 
     SERVER_REF = ThreadingHTTPServer(("127.0.0.1", port), AppHandler)
@@ -1615,6 +1607,7 @@ def main() -> None:
         pass
     finally:
         STOP_EVENT.set()
+        CLOAK.restore_all(mark_released=False)
         SERVER_REF.server_close()
 
 

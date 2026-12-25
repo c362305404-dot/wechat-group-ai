@@ -36,7 +36,7 @@ python server.py
 | `llm_client.py` | 6 大模型统一接口适配（OpenAI 兼容 + Gemini 原生）与错误分类 |
 | `file_parser.py` | 微信本地非加密文件解析（PDF/DOCX/XLSX/PPTX/TXT/CSV）与 OCR 调用 |
 | `wechat_reader.ps1` | Windows UIA 只读采集微信 4.x 群聊文本与可见图片裁切（**纯 ASCII 源码**） |
-| `window_dock.ps1` | Win32 `HWND_BOTTOM` 独立小窗后台置底藏身脚本（**纯 ASCII 源码**） |
+| `window_cloak.py` | 纯标准库 `ctypes` + COM `ITaskbarList` 微信独立小窗彻底隐形托管、呼出、失焦自动收回与退出还原引擎 |
 | `ocr_helper.ps1` / `notify.ps1` | Windows 原生 WinRT 离线中文 OCR 与系统通知脚本（**纯 ASCII 源码**） |
 | `index.html` / `manual.html` | 零构建单文件前端客户端与内嵌交互式操作手册 |
 | `installer.iss` / `build_installer.bat` | PyInstaller + Inno Setup 6 一键构建脚本 |

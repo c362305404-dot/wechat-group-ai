@@ -306,18 +306,20 @@ function Collect-WeChatContext() {
         $wins = $Root.FindAll([System.Windows.Automation.TreeScope]::Children, $pCond)
         foreach ($w in $wins) {
             $cls = [string]$w.Current.ClassName
+            $h = [IntPtr]$w.Current.NativeWindowHandle
+            $isMinWin = ($h -ne [IntPtr]::Zero -and [WxWinCap]::IsIconic($h))
             $rect = $w.Current.BoundingRectangle
             $wPx = if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width)) { 0 } else { $rect.Width }
-            if ($wPx -lt 100) { continue }
+            if (-not $isMinWin -and $wPx -lt 100) { continue }
             if ($cls -eq "mmui::MainWindow") {
                 $mainWin = $w
             } else {
                 $info = Get-WindowChatTitle $w
                 $hasChatList = ($null -ne $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $CondChatList))
                 if ($hasChatList) {
-                    [void]$otherWins.Add(@{ win = $w; info = $info; winName = [string]$w.Current.Name })
+                    [void]$otherWins.Add(@{ win = $w; info = $info; winName = [string]$w.Current.Name; hwnd = [int64]$h; pid = [int]$p.Id })
                     if ($info.title) {
-                        [void]$openChats.Add([ordered]@{ name = $info.title; count = $info.count; source = "independent_window" })
+                        [void]$openChats.Add([ordered]@{ name = $info.title; count = $info.count; source = "independent_window"; hwnd = [int64]$h; pid = [int]$p.Id })
                     }
                 }
             }
@@ -380,6 +382,8 @@ function Read-TargetFromContext($Ctx, [string]$Target, [string]$OutMediaDir) {
             return [ordered]@{
                 wechat_running  = $true
                 mode            = $(if ($isMin) { "independent_minimized" } else { "independent_window" })
+                hwnd            = [int64]$ow.hwnd
+                pid             = [int]$ow.pid
                 window_title    = $ow.info.title
                 member_count    = $ow.info.count
                 session_preview = $sessionPreview

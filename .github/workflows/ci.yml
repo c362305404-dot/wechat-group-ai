@@ -26,8 +26,8 @@ jobs:
       - name: Check Python syntax & module imports
         shell: pwsh
         run: |
-          python -m py_compile server.py agent_engine.py scheduler.py llm_client.py file_parser.py make_icon.py
-          python -c "import server, agent_engine, scheduler, llm_client, file_parser; print('Imports OK:', server.APP_VERSION)"
+          python -m py_compile server.py agent_engine.py scheduler.py llm_client.py file_parser.py window_cloak.py make_icon.py
+          python -c "import server, agent_engine, scheduler, llm_client, file_parser, window_cloak; print('Imports OK:', server.APP_VERSION)"
 
       - name: Verify PowerShell scripts are pure ASCII and valid syntax
         shell: powershell

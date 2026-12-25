@@ -57,7 +57,7 @@ Busy WeChat groups (neighborhood secondhand markets, parent-teacher announcement
 
 ## Key Features
 
-- **Stealth Background Listening (Zero-Hook, Zero-Ban)**: Reads WeChat 4.x (`Weixin.exe`) solely via Windows UI Automation. Double-click any group in WeChat to pop it out, click **Background Dock**, and the window silently stays behind all your active work (`HWND_BOTTOM | SWP_NOACTIVATE`) while continuously syncing.
+- **True Stealth Window Cloaking & 1-Click Summon (New in v2.1)**: Reads WeChat 4.x (`Weixin.exe`) solely via Windows UI Automation. Double-click any group in WeChat to pop it out, and the app automatically cloaks it completely off-screen and out of the Windows Taskbar / `Alt+Tab` while keeping UIA & offline OCR live 24/7. Click **Summon Window** inside the app anytime to chat — once you switch back to another app, it automatically re-cloaks, and exiting the app cleanly restores every window.
 - **Multi-Step Deep Thinking Agent**: Toggle between **Fast Q&A** and **Deep Thinking Agent**. The ReAct engine autonomously invokes 5 local tools (`query_messages`, `read_media_detail`, `read_ledger`, `upsert_ledger`, `export_csv`) with a transparent live reasoning trace.
 - **Scheduled Collectors & Persistent Ledgers**: Built-in templates for secondhand item tracking (`For Sale / Price Drop / Sold`), daily school notices, and supplier quote aggregation. Runs on human-readable schedules (daily, weekly, interval) with Windows native toast notifications and one-click UTF-8 BOM Excel `.csv` export.
 - **Automatic File & Image Understanding**: Automatically extracts text from downloaded WeChat PDF, DOCX, XLSX, PPTX, TXT, and CSV files, performs offline Windows OCR on visible chat images, and supports `Ctrl+V` screenshot pasting / file uploads in the composer.
@@ -82,7 +82,7 @@ Busy WeChat groups (neighborhood secondhand markets, parent-teacher announcement
 
 ### Option 1: Standalone Windows Installer (Recommended)
 - **Requirements**: Windows 10/11 + Windows WeChat **4.0+** (`Weixin.exe`).
-- Download `WeChatGroupAI-Setup-v2.0.0.exe` from [**GitHub Releases**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) (~14 MB, no Python or admin rights required).
+- Download `WeChatGroupAI-Setup-v2.1.0.exe` from [**GitHub Releases**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) (~14 MB, no Python or admin rights required).
 - Launch **WeChat Group AI**, pick your target group(s), paste your own LLM API key, and start querying.
 
 ### Option 2: Run from Source

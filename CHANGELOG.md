@@ -4,6 +4,14 @@ All notable changes to **WeChat Group AI (微信群 AI 助手)** are documented 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-25
+
+### Added
+- **True Stealth Window Cloaking (`window_cloak.py`)**: Automatically hides popped-out WeChat 4.x independent group windows completely off-screen (outside all physical monitors) and removes them from the Windows Taskbar & `Alt+Tab` via standard Win32 + COM `ITaskbarList` APIs — keeping `WS_VISIBLE=True` so live UIA reading and offline image OCR continue 24/7 with zero visual obstruction.
+- **1-Click Summon & Auto-Recloak on Focus Loss**: Click **「呼出小窗」** (top header or sidebar quick pill) anytime to pop a hidden group window back to its original screen coordinates for chatting; once you switch back to another app, it automatically re-cloaks (with WeChat-PID awareness so emoji pickers, image viewers, and file dialogs never trigger accidental re-cloaking).
+- **Double-Click Reactivation & Crash-Safe Restore**: Re-opening a cloaked group from WeChat's main window automatically restores it on-screen; original window styles and positions are persisted to `cloaked_windows.json` and automatically restored on app exit, group removal, toggle-off, or crash recovery, plus a 1-click **「恢复全部隐藏小窗」** escape hatch.
+- **Settings**: Added `呼出小窗后，切走自动重新隐藏` toggle (`auto_recloak_on_blur`, enabled by default) and enabled `自动隐形托管微信独立小窗` (`auto_dock_windows`) by default.
+
 ## [2.0.0] - 2026-12-24
 
 ### Added

@@ -1241,9 +1241,11 @@
               <span class="dot" id="activeGroupDot"></span>
               <span id="activeGroupModeText"></span>
             </button>
-            <div class="pop-menu" id="statusPopMenu">
-              <button type="button" id="popDockBtn">后台置底藏身</button>
-              <button type="button" id="popFrontBtn">唤回小窗查看</button>
+            <div class="pop-menu" id="statusPopMenu" style="min-width:196px">
+              <button type="button" id="popDockBtn">隐形托管小窗</button>
+              <button type="button" id="popFrontBtn">呼出小窗聊天</button>
+              <button type="button" id="popReleaseBtn">取消托管（常显桌面）</button>
+              <button type="button" id="popRestoreAllBtn">恢复全部隐藏小窗</button>
               <button type="button" id="popTestBtn">测试微信连接</button>
             </div>
           </div>
@@ -1275,7 +1277,7 @@
             </div>
             <div class="dock-guide-steps">
               <div><strong>① 在电脑微信双击该群</strong>，弹出独立小窗</div>
-              <div><strong>② 保持不最小化</strong>，助手自动将它藏到最底层</div>
+              <div><strong>② 助手自动彻底隐形</strong>（桌面和任务栏不可见），需要聊天时随时点「呼出小窗」</div>
             </div>
             <div class="dock-guide-foot">
               <span id="dockGuideStatus">◌ 等待检测到独立小窗…</span>
@@ -1488,10 +1490,17 @@
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-title">自动置底隐藏独立群小窗</div>
-            <div class="setting-desc">检测到监听群的独立小窗时，自动帮它放到办公窗口最底层，不抢焦点。</div>
+            <div class="setting-title">自动隐形托管微信独立小窗</div>
+            <div class="setting-desc">检测到监听群独立小窗时自动隐藏（桌面与任务栏不可见），后台照常同步文字与图片，退出助手自动还原。</div>
           </div>
           <label class="ios-switch"><input type="checkbox" id="optAutoDock" /><span class="ios-slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">呼出小窗后，切走自动重新隐藏</div>
+            <div class="setting-desc">在助手里点「呼出小窗」聊完天，切回其他软件时自动再次隐形（不会在表情/看图弹窗时误收）。</div>
+          </div>
+          <label class="ios-switch"><input type="checkbox" id="optAutoRecloak" /><span class="ios-slider"></span></label>
         </div>
         <div class="setting-row">
           <div>
@@ -1507,9 +1516,12 @@
           </div>
           <label class="ios-switch"><input type="checkbox" id="optOcr" /><span class="ios-slider"></span></label>
         </div>
-        <div class="modal-foot" style="justify-content:flex-end">
-          <button class="btn" id="closeSettingsBtn2">取消</button>
-          <button class="btn primary" id="saveGeneralBtn">保存设置</button>
+        <div class="modal-foot">
+          <button class="btn" id="restoreAllCloakBtn">恢复全部隐藏小窗</button>
+          <div class="modal-foot-right">
+            <button class="btn" id="closeSettingsBtn2">取消</button>
+            <button class="btn primary" id="saveGeneralBtn">保存设置</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1649,8 +1661,10 @@
     };
 
     const MODE_INFO = {
-      docked_stealth:        { text: "后台隐身中", sub: "隐身监听中", dot: "stealth" },
-      independent_window:    { text: "独立小窗", sub: "已连小窗 · 可藏身", dot: "live" },
+      cloaked:               { text: "隐形托管中", sub: "已隐形 · 后台同步", dot: "stealth" },
+      summoned:              { text: "已呼出（切走自动隐藏）", sub: "临时呼出中", dot: "main" },
+      docked_stealth:        { text: "隐形托管中", sub: "已隐形 · 后台同步", dot: "stealth" },
+      independent_window:    { text: "独立小窗", sub: "已连小窗 · 可隐形", dot: "live" },
       independent_minimized: { text: "小窗已最小化", sub: "最小化 · 暂停识图", dot: "warn" },
       main_window:           { text: "主窗口", sub: "主窗口（切群会停）", dot: "main" },
       session_preview_only:  { text: "已暂停", sub: "请点开该群", dot: "warn" },
@@ -1991,31 +2005,47 @@
       }
     }
 
-    /* Stealth Docking & Animated Guide */
-    async function dockGroupWindow(action = "dock", name = "") {
+    /* Stealth Cloaking, Summon & Animated Guide */
+    async function dockGroupWindow(action = "cloak", name = "", groupId = "") {
       const res = await fetch("/api/wechat/dock", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, name })
+        body: JSON.stringify({ action, name, group_id: groupId })
       });
       const out = await res.json();
       if (!out.ok) {
         showToast(out.error || "操作失败", true);
         return false;
       }
-      if (action === "dock") {
+      if (action === "cloak" || action === "dock") {
         if (out.count > 0) {
-          showToast(`已静默藏至所有窗口最底层（${out.count} 个群），持续同步含图片识字`);
+          showToast(`已隐形托管（${out.count} 个群），桌面与任务栏不可见，后台照常同步`);
           await fetchState(true);
           return true;
         }
         openDockGuidePopover();
         return false;
-      } else {
-        showToast(out.count > 0 ? "已唤回群聊小窗至前台" : "未找到对应的独立小窗", out.count === 0);
+      } else if (action === "summon" || action === "bring_front") {
+        const autoRe = !(appState && appState.settings && appState.settings.auto_recloak_on_blur === false);
+        showToast(
+          out.count > 0
+            ? (autoRe ? "已呼出小窗至前台，切走其他软件后自动重新隐藏" : "已呼出小窗至前台")
+            : "未找到对应的独立小窗，请先在微信双击弹出",
+          out.count === 0
+        );
         await fetchState(true);
         return out.count > 0;
+      } else if (action === "release") {
+        showToast(out.count > 0 ? "已取消托管，小窗恢复常显在桌面" : "当前群没有托管中的小窗", out.count === 0);
+        await fetchState(true);
+        return out.count > 0;
+      } else if (action === "restore_all") {
+        showToast(out.count > 0 ? `已恢复 ${out.count} 个隐藏小窗到桌面` : "当前没有隐藏中的微信小窗");
+        await fetchState(true);
+        return true;
       }
+      await fetchState(true);
+      return out.count > 0;
     }
 
     function openDockGuidePopover() {
@@ -2033,8 +2063,8 @@
         const o = await r.json();
         if (o.mode === "independent_window" || o.mode === "independent_minimized") {
           clearInterval(dockGuideTimer);
-          await fetch("/api/wechat/dock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "dock", name: grp.name }) });
-          statusEl.textContent = "✓ 已自动藏到后台，放心办公吧";
+          await fetch("/api/wechat/dock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cloak", name: grp.name, group_id: grp.id }) });
+          statusEl.textContent = "✓ 已自动隐形托管，随时可点「呼出小窗」";
           statusEl.style.color = "#065F46";
           localStorage.setItem("wx_dock_guided_v2", "1");
           await fetchState(true);
@@ -2136,6 +2166,11 @@
         listEl.innerHTML = groups.map(g => {
           const info = MODE_INFO[g.mode] || { sub: g.mode, dot: "" };
           const active = g.id === activeGroupId ? "active" : "";
+          const quickBtn = g.mode === "cloaked"
+            ? `<button class="mini-btn" style="padding:2px 7px;font-size:11px;border-radius:6px" data-summon-group="${esc(g.id)}" data-group-name="${esc(g.name)}" title="呼出该群微信小窗">呼出</button>`
+            : (g.mode === "summoned"
+              ? `<button class="mini-btn" style="padding:2px 7px;font-size:11px;border-radius:6px" data-cloak-group="${esc(g.id)}" data-group-name="${esc(g.name)}" title="立即重新隐藏">隐藏</button>`
+              : "");
           return `
             <div class="group-item ${active}" data-select-group="${esc(g.id)}">
               <div class="group-left">
@@ -2146,6 +2181,7 @@
                 </div>
               </div>
               <div class="group-right">
+                ${quickBtn}
                 <span class="count-pill" title="今天读到的消息数">${g.today_count || 0}</span>
                 <button class="tiny-icon" data-edit-group="${esc(g.id)}" title="编辑或测连">✎</button>
                 <button class="tiny-icon del" data-del-group="${esc(g.id)}" title="移除">×</button>
@@ -2229,14 +2265,24 @@
       const info = MODE_INFO[grp.mode] || { text: grp.mode, dot: "" };
       const chip = document.getElementById("activeGroupStatus");
       chip.style.display = "inline-flex";
-      chip.className = grp.mode === "docked_stealth" ? "status-chip stealth" : "status-chip";
+      chip.className = (grp.mode === "cloaked" || grp.mode === "docked_stealth") ? "status-chip stealth" : "status-chip";
       document.getElementById("activeGroupDot").className = `dot ${info.dot}`;
       document.getElementById("activeGroupModeText").textContent = `${info.text} · 今天 ${grp.today_count || 0} 条 ▾`;
 
       const isChat = activeView === "chat";
-      const showDock = isChat && (grp.mode === "independent_window" || grp.mode === "main_window" || grp.mode === "independent_minimized");
-      document.getElementById("dockStealthBtn").style.display = showDock ? "inline-flex" : "none";
-      document.getElementById("dockStealthBtn").className = grp.mode === "independent_window" ? "btn stealth-btn" : "btn";
+      const dockBtn = document.getElementById("dockStealthBtn");
+      const showDock = isChat && ["cloaked", "summoned", "independent_window", "independent_minimized", "main_window"].includes(grp.mode);
+      dockBtn.style.display = showDock ? "inline-flex" : "none";
+      if (grp.mode === "cloaked") {
+        dockBtn.textContent = "呼出小窗";
+        dockBtn.className = "btn primary";
+      } else if (grp.mode === "summoned") {
+        dockBtn.textContent = "立即隐藏";
+        dockBtn.className = "btn stealth-btn";
+      } else {
+        dockBtn.textContent = "隐形托管";
+        dockBtn.className = grp.mode === "independent_window" ? "btn stealth-btn" : "btn";
+      }
       document.getElementById("toggleFeedBtn").style.display = isChat ? "inline-flex" : "none";
       document.getElementById("clearChatBtn").style.display = isChat ? "inline-flex" : "none";
       document.getElementById("newScheduleTopBtn").style.display = activeView === "schedules" ? "inline-flex" : "none";
@@ -2257,7 +2303,7 @@
         } else if (grp.mode === "wechat_closed") {
           showBanner("warn", "电脑微信尚未打开，打开后自动恢复同步与定时任务。", [{ label: "启动电脑微信", primary: true, onClick: launchWeChat }]);
         } else if (grp.mode === "independent_minimized") {
-          showBanner("warn", `「${grp.name}」小窗被最小化了，图片自动识别暂不可用。`, [{ label: "一键恢复并藏到底层", primary: true, onClick: () => dockGroupWindow("dock", grp.name) }]);
+          showBanner("warn", `「${grp.name}」小窗被最小化了，图片自动识别暂不可用。`, [{ label: "一键唤醒并隐形托管", primary: true, onClick: () => dockGroupWindow("cloak", grp.name, grp.id) }]);
         } else if (grp.mode === "session_preview_only") {
           showBanner("warn", `微信已切走，「${grp.name}」暂停同步——双击弹小窗可 24h 后台隐身监听。`, [{ label: "看 2 步动图", onClick: openDockGuidePopover }]);
         } else {
@@ -2845,7 +2891,8 @@
 
       const st = appState.settings || {};
       document.getElementById("optAutostart").checked = Boolean(appState.app.autostart);
-      document.getElementById("optAutoDock").checked = Boolean(st.auto_dock_windows);
+      document.getElementById("optAutoDock").checked = st.auto_dock_windows !== false;
+      document.getElementById("optAutoRecloak").checked = st.auto_recloak_on_blur !== false;
       document.getElementById("optNotify").checked = st.notify_enabled !== false;
       document.getElementById("optOcr").checked = st.enable_ocr !== false;
 
@@ -3146,12 +3193,21 @@
     document.getElementById("popDockBtn").addEventListener("click", () => {
       document.getElementById("statusPopMenu").classList.remove("open");
       const grp = appState && (appState.groups || []).find(g => g.id === activeGroupId);
-      if (grp) dockGroupWindow("dock", grp.name);
+      if (grp) dockGroupWindow("cloak", grp.name, grp.id);
     });
     document.getElementById("popFrontBtn").addEventListener("click", () => {
       document.getElementById("statusPopMenu").classList.remove("open");
       const grp = appState && (appState.groups || []).find(g => g.id === activeGroupId);
-      if (grp) dockGroupWindow("bring_front", grp.name);
+      if (grp) dockGroupWindow("summon", grp.name, grp.id);
+    });
+    document.getElementById("popReleaseBtn").addEventListener("click", () => {
+      document.getElementById("statusPopMenu").classList.remove("open");
+      const grp = appState && (appState.groups || []).find(g => g.id === activeGroupId);
+      if (grp) dockGroupWindow("release", grp.name, grp.id);
+    });
+    document.getElementById("popRestoreAllBtn").addEventListener("click", () => {
+      document.getElementById("statusPopMenu").classList.remove("open");
+      dockGroupWindow("restore_all", "", "");
     });
     document.getElementById("popTestBtn").addEventListener("click", async () => {
       document.getElementById("statusPopMenu").classList.remove("open");
@@ -3169,7 +3225,8 @@
       const grp = appState && (appState.groups || []).find(g => g.id === activeGroupId);
       if (!grp) return;
       if (grp.mode === "main_window") openDockGuidePopover();
-      else dockGroupWindow("dock", grp.name);
+      else if (grp.mode === "cloaked") dockGroupWindow("summon", grp.name, grp.id);
+      else dockGroupWindow("cloak", grp.name, grp.id);
     });
     document.getElementById("dismissDockGuideBtn").addEventListener("click", () => closeDockGuidePopover(true));
 
@@ -3224,6 +3281,18 @@
 
     /* Sidebar & Group Modal */
     document.getElementById("groupList").addEventListener("click", async e => {
+      const summonBtn = e.target.closest("[data-summon-group]");
+      if (summonBtn) {
+        e.stopPropagation();
+        await dockGroupWindow("summon", summonBtn.dataset.groupName || "", summonBtn.dataset.summonGroup);
+        return;
+      }
+      const cloakBtn = e.target.closest("[data-cloak-group]");
+      if (cloakBtn) {
+        e.stopPropagation();
+        await dockGroupWindow("cloak", cloakBtn.dataset.groupName || "", cloakBtn.dataset.cloakGroup);
+        return;
+      }
       const editBtn = e.target.closest("[data-edit-group]");
       if (editBtn) { e.stopPropagation(); openGroupModal(editBtn.dataset.editGroup); return; }
       const delBtn = e.target.closest("[data-del-group]");
@@ -3290,6 +3359,9 @@
     document.getElementById("settingsModal").addEventListener("click", e => { if (e.target.id === "settingsModal") e.target.classList.remove("open"); });
     document.getElementById("testLlmBtn").addEventListener("click", e => handleLlmTest("modal", e.currentTarget, document.getElementById("llmTestBox")));
     document.getElementById("saveLlmBtn").addEventListener("click", e => handleLlmSave("modal", e.currentTarget, document.getElementById("llmTestBox"), true));
+    document.getElementById("restoreAllCloakBtn").addEventListener("click", async () => {
+      await dockGroupWindow("restore_all", "", "");
+    });
     document.getElementById("saveGeneralBtn").addEventListener("click", async () => {
       const res = await fetch("/api/settings/save", {
         method: "POST",
@@ -3297,6 +3369,7 @@
         body: JSON.stringify({
           autostart: document.getElementById("optAutostart").checked,
           auto_dock_windows: document.getElementById("optAutoDock").checked,
+          auto_recloak_on_blur: document.getElementById("optAutoRecloak").checked,
           notify_enabled: document.getElementById("optNotify").checked,
           enable_ocr: document.getElementById("optOcr").checked
         })

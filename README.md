@@ -59,9 +59,10 @@
 
 ## 核心功能亮点
 
-### 1. 后台藏身监听 · 零干扰、零封号
+### 1. 彻底隐形托管 · 零干扰、随时呼出、零封号
 - **纯只读架构**：基于 Windows 官方 UI Automation (UIA) 读取微信 4.x 界面文本，**不注入进程、不修改微信程序、不破解加密数据库、绝不往群里自动发消息**。
-- **一键后台藏身（Stealth Dock）**：在微信双击群聊弹出独立小窗后，点击顶栏「后台藏身」（或开启自动置底），助手通过原生 Win32 `HWND_BOTTOM | SWP_NOACTIVATE` 将小窗无感贴合到所有办公窗口最底层——完全不遮挡屏幕、不抢鼠标焦点，同时 24 小时持续同步群消息。
+- **真正隐形托管 + 一键呼出（v2.1 新增）**：在微信双击群聊弹出独立小窗后，助手自动将其**移出桌面与任务栏 / `Alt+Tab`**（通过纯 Win32 + COM `ITaskbarList` 标准窗口 API，即使 `Win+D` 回到桌面也完全不可见），同时保持后台 24 小时持续同步文字与图片 OCR。
+- **用完自动收回 + 防丢安全网**：想回复群消息时，在助手侧边栏或顶栏一键点击 **「呼出小窗」** 秒级调回原位置置顶聊天，切回其他办公软件后自动重新隐形（发图/选表情弹窗不会误收）；**退出助手或异常重启时自动全部还原显示**。
 
 ### 2. 多步深度思考 Agent · 像助理一样主动核对
 - 输入框自由切换 **「⚡ 快速模式」**（秒级爬楼总结）与 **「✦ 深度思考 Agent」**（多步自主推理）。
@@ -114,7 +115,7 @@
 
 > **环境要求**：Windows 10 / 11 + 桌面版微信 **4.0 及以上**（`设置 → 关于微信` 查看版本号，旧版 3.9 可在[微信官网](https://pc.weixin.qq.com/)直接无损升级）。
 
-1. 前往 [**Releases 最新版本**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) 下载 `WeChatGroupAI-Setup-v2.0.0.exe`（约 14 MB，无需安装 Python，无需管理员权限）。
+1. 前往 [**Releases 最新版本**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) 下载 `WeChatGroupAI-Setup-v2.1.0.exe`（约 14 MB，无需安装 Python，无需管理员权限）。
 2. 双击安装包完成安装，启动桌面 **「微信群 AI 助手」**。
 3. 跟着新手引导完成 2 步：
    - 勾选你想关注的微信群（推荐在微信左侧**双击群聊弹出独立小窗**并开启「后台藏身」）；
@@ -150,7 +151,7 @@ pip install pyinstaller
 build_installer.bat
 ```
 
-打包产物会输出至 `release\WeChatGroupAI-Setup-v2.0.0.exe`。本项目同时配置了 [GitHub Actions 云端打包工作流](./.github/workflows/release.yml)，每个 Release 安装包均可溯源验证。
+打包产物会输出至 `release\WeChatGroupAI-Setup-v2.1.0.exe`。本项目同时配置了 [GitHub Actions 云端打包工作流](./.github/workflows/release.yml)，每个 Release 安装包均可溯源验证。
 
 ---
 
@@ -185,8 +186,8 @@ flowchart LR
 - [x] **v1.0**：Windows 微信 4.x UIA 只读同步、多群管理、自动制表、标准 Windows 一键安装包
 - [x] **v1.1**：统一 6 大模型极简设置中心、群文件（PDF/Office）自动解析、离线中文 OCR、贴图/上传附件直问
 - [x] **v2.0**：独立小窗后台无感藏身、5 工具多步深度思考 Agent、可视化定时收集任务、持久化台账 & Excel 导出、桌面通知与开机静默自启
-- [ ] **v2.1**：支持定时任务简报推送至飞书 / 钉钉 / 企业微信 Webhook、导出带样式 `.xlsx` 工作簿
-- [ ] **v2.2**：跨多群联合检索与对比汇总、自定义台账字段模板市场、跟随系统暗黑模式
+- [x] **v2.1**：真正隐形托管（桌面/任务栏/Alt+Tab 完全隐藏）、程序内一键呼出小窗、切走自动重新隐形与退出自动还原保护
+- [ ] **v2.2**：支持定时任务简报推送至飞书 / 钉钉 / 企业微信 Webhook、跨多群联合检索汇总、跟随系统暗黑模式
 - [ ] **长期规划**：支持本地 Ollama / LM Studio 零成本完全离线推理指南与一键配置预设
 
 欢迎在 [Issues](https://github.com/c362305404-dot/wechat-group-ai/issues) 提出你最希望落地的群聊自动化场景！

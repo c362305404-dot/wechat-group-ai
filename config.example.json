@@ -5,7 +5,8 @@
   "max_context_messages": 300,
   "groups": [],
   "settings": {
-    "auto_dock_windows": false,
+    "auto_dock_windows": true,
+    "auto_recloak_on_blur": true,
     "notify_enabled": true,
     "enable_ocr": true
   },
