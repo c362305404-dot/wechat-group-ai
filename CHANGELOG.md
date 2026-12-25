@@ -4,6 +4,15 @@ All notable changes to **WeChat Group AI (微信群 AI 助手)** are documented 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **Automatic Group Member Nickname Recognition**: Overcomes WeChat 4.x's leaf-node UIA limitation by combining deterministic left/right avatar detection (`我` vs other members), 12-char avatar perceptual fingerprinting (`avatars.json`), adaptive high-contrast 3x anchored batch WinRT OCR (~120ms/screen, 0ms on cached avatars), and retroactive exact Unicode calibration from `session_preview`.
+- **High-Precision Group Image Capture (`FindTightImageRect`)**: Enabled `PerMonitorV2` DPI awareness and added a fast C# `LockBits` pixel bounding-box detector that strips chat canvas margins, avatars, and sender nicknames (Light & Dark mode), saving native 1:1 lossless PNGs while moving 2x/3x upscaling in-memory inside `ocr_helper.ps1` only when OCR is needed.
+- **Auto Multimodal Vision Detection & Direct Image Forwarding**: Automatically recognizes vision-capable models (`glm-4v-flash`, `qwen-vl-plus`, `gpt-4o`, `gemini-*`, `claude-3/4`, `doubao-vision`, `doubao-seed-1.6`, `kimi-k2.5`, etc.) and auto-probes custom/unknown endpoints once (cached in `config.json`). When vision is supported, background OCR is skipped automatically and crisp group PNGs are forwarded directly to the LLM in Quick Mode, Deep Thinking Agent (`read_media_detail`), and Scheduled Tasks — with automatic on-demand OCR fallback for text-only models.
+- **Silent Background History Backfill (`wechat_reader.ps1 -BackfillGroupB64`)**: Automatically backfills today's earlier messages when a newly added group's independent window connects (even while cloaked off-screen!) via background `WM_MOUSEWHEEL` messages, plus a 1-click top-bar **「补录历史 ▾」** menu (`Today / 3 Days / 7 Days`).
+- **Bidirectional Chronological Timeline Merge**: Both manual upward scrolling and automated backfill now prepend older messages in exact chronological order without duplicating or inverting timestamps.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added

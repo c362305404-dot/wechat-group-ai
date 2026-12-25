@@ -1,3 +1,4 @@
+import base64
 import csv
 import io
 import json
@@ -105,6 +106,8 @@ def run_agent(
     attachments: list[dict] | None = None,
     on_step: Callable[[dict], None] | None = None,
     max_steps: int = 6,
+    media_dir: Path | None = None,
+    ensure_ocr_fn: Callable[[list[dict]], None] | None = None,
 ) -> dict:
     t0 = time.time()
     steps_log: list[dict] = []
@@ -125,17 +128,37 @@ def run_agent(
     init_msgs = store.select_messages(init_spec)
     cited_messages = list(init_msgs[-60:])
 
+    has_any_imgs = bool(
+        (media_dir and any((m.get("image_file") or "").strip() for m in init_msgs[-80:]))
+        or any(a.get("kind") == "image" and a.get("data_b64") for a in (attachments or []))
+    )
+    vision_ok = llm_client.is_vision_supported(llm_cfg, allow_probe=has_any_imgs)
+    if not vision_ok and ensure_ocr_fn and any((m.get("image_file") or "").strip() for m in init_msgs[-80:]):
+        ensure_ocr_fn(init_msgs[-80:])
+
     ledgers_overview = [
         {"name": l.get("name"), "rows": len(l.get("rows") or []), "updated_at": l.get("updated_at", "")}
         for l in store.load_ledgers()
     ]
 
     att_lines = []
-    for att in attachments or []:
-        att_lines.append(f"【附加{att.get('kind','文件')}：{att.get('name','附件')}】\n{(att.get('text') or '').strip()[:3000]}")
+    att_imgs = []
+    for idx_a, att in enumerate(attachments or [], 1):
+        kind = att.get("kind", "file")
+        name = att.get("name", "附件")
+        if kind == "image" and vision_ok and att.get("data_b64"):
+            att_lines.append(f"【用户附加图片 #{idx_a}：{name}（已附原图，请直接看图）】")
+            att_imgs.append({"mime": att.get("mime") or "image/png", "data": att["data_b64"], "label": f"附加图片 #{idx_a}: {name}"})
+        else:
+            att_lines.append(f"【附加{kind}：{name}】\n{(att.get('text') or '').strip()[:3000]}")
     att_text = ("\n\n" + "\n\n".join(att_lines)) if att_lines else ""
 
-    init_transcript = llm_client.format_chat_transcript(init_msgs[-80:])
+    init_transcript, init_grp_imgs = llm_client.format_chat_transcript_with_images(
+        init_msgs[-80:],
+        media_dir=media_dir,
+        direct_vision=vision_ok,
+        max_images=6,
+    )
     task_prompt = (
         f"【目标微信群】{group_name}\n"
         f"【当前时间】{datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
@@ -145,23 +168,51 @@ def run_agent(
         f"【用户任务 / 提问】\n{question}"
     )
 
+    protocol = (llm_cfg.get("protocol") or "openai").strip().lower()
     conv: list[dict] = []
     for h in (history or [])[-4:]:
         if h.get("role") in ("user", "assistant") and (h.get("content") or "").strip():
             conv.append({"role": h["role"], "content": h["content"][:1200]})
-    conv.append({"role": "user", "content": task_prompt})
+    init_content = llm_client.build_multimodal_content(protocol, task_prompt, [*init_grp_imgs, *att_imgs], max_images=8) if vision_ok else task_prompt
+    conv.append({"role": "user", "content": init_content})
 
-    protocol = (llm_cfg.get("protocol") or "openai").strip().lower()
+    def _strip_images_from_conv(messages_list: list[dict]) -> list[dict]:
+        plain = []
+        for item in messages_list:
+            c = item.get("content")
+            if isinstance(c, list):
+                txt = "\n".join(str(p.get("text", "")) for p in c if isinstance(p, dict) and p.get("type") == "text")
+                plain.append({"role": item["role"], "content": txt})
+            else:
+                plain.append(item)
+        return plain
 
     def call_model(messages_list: list[dict]) -> str:
-        if protocol == "gemini":
-            return llm_client._call_gemini_native(llm_cfg, AGENT_SYSTEM_PROMPT, messages_list, max_tokens=None, timeout=90)
-        return llm_client._call_openai_compat(
-            llm_cfg,
-            [{"role": "system", "content": AGENT_SYSTEM_PROMPT}, *messages_list],
-            max_tokens=None,
-            timeout=90,
-        )
+        nonlocal vision_ok
+        try:
+            if protocol == "gemini":
+                return llm_client._call_gemini_native(llm_cfg, AGENT_SYSTEM_PROMPT, messages_list, max_tokens=None, timeout=90)
+            return llm_client._call_openai_compat(
+                llm_cfg,
+                [{"role": "system", "content": AGENT_SYSTEM_PROMPT}, *messages_list],
+                max_tokens=None,
+                timeout=90,
+            )
+        except llm_client.LLMError as exc:
+            has_mm = any(isinstance(m.get("content"), list) for m in messages_list)
+            if has_mm and exc.code in ("http_error", "model_not_found", "empty_response"):
+                llm_client.record_vision_capability(llm_cfg, False)
+                vision_ok = False
+                plain_msgs = _strip_images_from_conv(messages_list)
+                if protocol == "gemini":
+                    return llm_client._call_gemini_native(llm_cfg, AGENT_SYSTEM_PROMPT, plain_msgs, max_tokens=None, timeout=90)
+                return llm_client._call_openai_compat(
+                    llm_cfg,
+                    [{"role": "system", "content": AGENT_SYSTEM_PROMPT}, *plain_msgs],
+                    max_tokens=None,
+                    timeout=90,
+                )
+            raise
 
     final_answer = ""
     for step_idx in range(1, max_steps + 1):
@@ -190,6 +241,7 @@ def run_agent(
 
         # Execute local tool
         tool_result_text = ""
+        tool_result_images: list[dict] = []
         tool_label = action
         try:
             if action == "query_messages":
@@ -220,21 +272,38 @@ def run_agent(
                 rng = str(args.get("range") or "week")
                 kw = str(args.get("keyword") or "").strip().lower()
                 spec = parse_scope_fn("", rng, rng, 300)
+                scope_msgs = store.select_messages(spec)
                 media_msgs = [
-                    m for m in store.select_messages(spec)
-                    if m.get("extracted_text") or m.get("ocr_text")
+                    m for m in scope_msgs
+                    if m.get("extracted_text") or m.get("ocr_text") or m.get("image_file")
                 ]
                 if kw:
-                    media_msgs = [m for m in media_msgs if kw in (str(m.get("text", "")) + str(m.get("extracted_text", "")) + str(m.get("ocr_text", ""))).lower()]
-                tool_label = f"深读文件与图片内容 → 找到 {len(media_msgs)} 项"
+                    media_msgs = [m for m in media_msgs if kw in (str(m.get("text", "")) + str(m.get("extracted_text", "")) + str(m.get("ocr_text", "")) + str(m.get("sender", ""))).lower()]
+                if not vision_ok and ensure_ocr_fn:
+                    ensure_ocr_fn(media_msgs[-10:])
                 chunks = []
+                img_count = 0
                 for idx_m, m in enumerate(media_msgs[-10:], 1):
-                    chunks.append(
-                        f"#{idx_m} [{m.get('chat_time','')}] {m.get('text','')}\n"
-                        + (f"图片文字：{m['ocr_text']}\n" if m.get("ocr_text") else "")
-                        + (f"文件正文：{m['extracted_text']}\n" if m.get("extracted_text") else "")
-                    )
-                tool_result_text = "\n---\n".join(chunks) if chunks else "当前范围未找到已解析的文件正文或图片文字。"
+                    line = f"#{idx_m} [{m.get('chat_time','')}] {m.get('sender','')} {m.get('text','')}".strip()
+                    fname = (m.get("image_file") or "").strip()
+                    if vision_ok and media_dir and fname and img_count < 6:
+                        p = media_dir / fname
+                        if p.exists() and 128 <= p.stat().st_size <= 4 * 1024 * 1024:
+                            img_count += 1
+                            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                            tool_result_images.append({"mime": "image/png", "data": b64, "label": f"媒体图 #{img_count} ({m.get('chat_time','')})"})
+                            line += f"\n已附原图：媒体图 #{img_count}（请直接看图读取内容）"
+                    elif m.get("ocr_text"):
+                        line += f"\n图片文字：{m['ocr_text']}"
+                    if m.get("extracted_text"):
+                        line += f"\n文件正文：{m['extracted_text']}"
+                    chunks.append(line)
+                tool_label = (
+                    f"直读群原图与文件 → {len(chunks)} 项（附 {img_count} 张原图）"
+                    if (vision_ok and img_count > 0)
+                    else f"深读文件与图片内容 → 找到 {len(media_msgs)} 项"
+                )
+                tool_result_text = "\n---\n".join(chunks) if chunks else "当前范围未找到文件正文或群图片。"
 
             elif action == "read_ledger":
                 target_name = str(args.get("name") or "").strip()
@@ -296,12 +365,13 @@ def run_agent(
             on_step(steps_log[-1])
 
         conv.append({"role": "assistant", "content": raw_reply})
-        conv.append(
-            {
-                "role": "user",
-                "content": f"【工具 `{action}` 返回结果】\n{tool_result_text[:9000]}\n\n请基于以上结果继续下一步思考；若信息已足够，请输出 action=\"final\" 的最终整理答复。",
-            }
+        tool_msg_text = f"【工具 `{action}` 返回结果】\n{tool_result_text[:9000]}\n\n请基于以上结果继续下一步思考；若信息已足够，请输出 action=\"final\" 的最终整理答复。"
+        tool_content = (
+            llm_client.build_multimodal_content(protocol, tool_msg_text, tool_result_images, max_images=6)
+            if (vision_ok and tool_result_images)
+            else tool_msg_text
         )
+        conv.append({"role": "user", "content": tool_content})
 
     if not final_answer:
         # Force final synthesis if max steps hit

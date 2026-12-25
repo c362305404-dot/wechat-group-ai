@@ -25,7 +25,7 @@ import scheduler
 import window_cloak
 
 APP_NAME = "WeChatGroupAI"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 # Bundle directory (supports both source run and PyInstaller frozen exe)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -53,6 +53,8 @@ OCR_CACHE: dict[str, str] = {}
 OCR_PENDING: set[str] = set()
 AGENT_JOBS: dict[str, dict] = {}
 AGENT_JOBS_LOCK = threading.RLock()
+BACKFILL_RUNNING: set[str] = set()
+AUTO_BACKFILLED: set[str] = set()
 
 STATE_LOCK = threading.RLock()
 SERVER_REF: ThreadingHTTPServer | None = None
@@ -117,6 +119,23 @@ def save_config(cfg: dict) -> None:
     tmp = CONFIG_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(CONFIG_FILE)
+
+
+def _persist_vision_cache(llm_cfg: dict) -> None:
+    key = llm_client._vision_cache_key(llm_cfg)
+    if not key or key not in llm_client.VISION_CAP_CACHE:
+        return
+    val = bool(llm_client.VISION_CAP_CACHE[key])
+    with STATE_LOCK:
+        cfg = load_config()
+        llm = dict(cfg.get("llm") or {})
+        vcache = dict(llm.get("vision_cache") or {})
+        if vcache.get(key) is val:
+            return
+        vcache[key] = val
+        llm["vision_cache"] = vcache
+        cfg["llm"] = llm
+        save_config(cfg)
 
 
 def parse_cn_int(token: str) -> int:
@@ -220,6 +239,7 @@ class GroupStore:
         self.messages_file = self.dir / "messages.jsonl"
         self.chat_file = self.dir / "chat.json"
         self.ledgers_file = self.dir / "ledgers.json"
+        self.avatars_file = self.dir / "avatars.json"
 
         self.mode = "waiting"
         self.hwnd = 0
@@ -227,8 +247,53 @@ class GroupStore:
         self.window_title = ""
         self.member_count = ""
         self.last_poll_at = ""
-        self.last_frame_keys: list[tuple[str, str, str]] = []
+        self.last_frame_keys: list[tuple[str, str]] = []
+        self.avatar_map: dict[str, dict] = self._load_avatars()
         self.messages: list[dict] = self._load_messages()
+
+    def _load_avatars(self) -> dict[str, dict]:
+        if not self.avatars_file.exists():
+            return {}
+        try:
+            data = json.loads(self.avatars_file.read_text(encoding="utf-8-sig"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_avatars(self) -> None:
+        tmp = self.avatars_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.avatar_map, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.avatars_file)
+
+    def _resolve_sender(self, raw_sender: str, avatar_hash: str) -> str:
+        s = (raw_sender or "").strip()
+        ah = (avatar_hash or "").strip()
+        if ah and ah in self.avatar_map:
+            cached = self.avatar_map[ah]
+            if cached.get("exact") and cached.get("name"):
+                return str(cached["name"])
+            if not s and cached.get("name"):
+                return str(cached["name"])
+        if ah and s and s != "我" and ah not in self.avatar_map:
+            self.avatar_map[ah] = {"name": s, "exact": False}
+            self._save_avatars()
+        return s
+
+    def _record_exact_avatar(self, avatar_hash: str, exact_name: str) -> bool:
+        ah = (avatar_hash or "").strip()
+        nm = (exact_name or "").strip()
+        if not ah or not nm or nm == "我":
+            return False
+        cur = self.avatar_map.get(ah)
+        if not cur or cur.get("name") != nm or not cur.get("exact"):
+            self.avatar_map[ah] = {"name": nm, "exact": True}
+            self._save_avatars()
+        changed = False
+        for m in self.messages:
+            if m.get("avatar_hash") == ah and m.get("sender") != nm:
+                m["sender"] = nm
+                changed = True
+        return changed
 
     def _load_messages(self) -> list[dict]:
         if not self.messages_file.exists():
@@ -311,23 +376,169 @@ class GroupStore:
                 return k
         return 0
 
-    def _align_new(self, frame_items: list[dict]) -> list[dict]:
-        keys = [(m["kind"], m["chat_time"], m["text"]) for m in frame_items]
+    @staticmethod
+    def _contains_subseq(haystack: list, needle: list) -> bool:
+        n, m = len(haystack), len(needle)
+        if m == 0 or m > n:
+            return False
+        first = needle[0]
+        for i in range(n - m + 1):
+            if haystack[i] == first and haystack[i : i + m] == needle:
+                return True
+        return False
+
+    def _align_and_merge(self, frame_items: list[dict]) -> list[dict]:
+        """Bidirectional timeline merge: appends new messages at bottom AND prepends older history when scrolling up."""
+        keys = [(m["kind"], m["text"]) for m in frame_items]
         if not keys:
             return []
-        if not self.last_frame_keys:
-            persisted = [(m["kind"], m.get("chat_time", ""), m["text"]) for m in self.messages[-len(keys) * 2 :]]
-            overlap = self._longest_overlap(persisted, keys)
-            self.last_frame_keys = keys
-            return frame_items[overlap:]
         if keys == self.last_frame_keys:
             return []
-        overlap = self._longest_overlap(self.last_frame_keys, keys)
+
+        if not self.messages:
+            self.last_frame_keys = keys
+            self._append_messages(frame_items)
+            return frame_items
+
+        # 1. Forward overlap (normal live stream at bottom)
+        tail_slice = self.messages[-min(len(self.messages), max(len(keys) * 2, 40)) :]
+        tail_keys = [(m["kind"], m["text"]) for m in tail_slice]
+        fwd_ov = self._longest_overlap(tail_keys, keys)
+        if fwd_ov > 0:
+            self.last_frame_keys = keys
+            added = frame_items[fwd_ov:]
+            self._append_messages(added)
+            return added
+
+        # 2. Already fully contained in cached history (user scrolled up to re-read)
+        all_keys = [(m["kind"], m["text"]) for m in self.messages[-400:]]
+        if self._contains_subseq(all_keys, keys):
+            self.last_frame_keys = keys
+            return []
+
+        # 3. Backward overlap (user scrolled UP past oldest cached message -> prepend chronologically!)
+        head_slice = self.messages[: min(len(self.messages), max(len(keys) * 2, 40))]
+        head_keys = [(m["kind"], m["text"]) for m in head_slice]
+        back_ov = self._longest_overlap(keys, head_keys)
+        if back_ov > 0:
+            self.last_frame_keys = keys
+            prefix = frame_items[:-back_ov]
+            if prefix:
+                self.messages = (prefix + self.messages)[-5000:]
+                self._rewrite_messages()
+            return prefix
+
+        # 4. Non-overlapping fresh batch (e.g. burst > 1 screen) -> dedupe & append
         self.last_frame_keys = keys
-        if overlap > 0:
-            return frame_items[overlap:]
-        recent_set = {(m["kind"], m.get("chat_time", ""), m["text"]) for m in self.messages[-120:]}
-        return [m for m in frame_items if (m["kind"], m["chat_time"], m["text"]) not in recent_set]
+        recent_set = {(m["kind"], m.get("chat_time", ""), m["text"]) for m in self.messages[-160:]}
+        added = [m for m in frame_items if (m["kind"], m["chat_time"], m["text"]) not in recent_set]
+        self._append_messages(added)
+        return added
+
+    def merge_backfill(self, raw_msgs: list[dict], ts: str) -> dict:
+        """Merge a full chronologically stitched [oldest..newest] backfill batch without losing existing metadata."""
+        if not raw_msgs:
+            return {"added": 0, "total": len(self.messages), "today": len(self.get_today_messages())}
+
+        current_chat_time = ""
+        ordered: list[dict] = []
+        for m in raw_msgs:
+            kind = m.get("kind", "text")
+            text = (m.get("text") or "").strip()
+            if not text:
+                continue
+            if kind == "time":
+                current_chat_time = text
+                continue
+            ah = (m.get("avatar_hash") or "").strip()
+            resolved_sender = self._resolve_sender(m.get("sender") or "", ah)
+            item = {
+                "captured_at": ts,
+                "chat_time": current_chat_time,
+                "kind": kind,
+                "text": text,
+                "height": int(m.get("height") or 0),
+                "sender": resolved_sender,
+            }
+            if ah:
+                item["avatar_hash"] = ah
+            img_file = (m.get("image_file") or "").strip()
+            if img_file:
+                item["image_file"] = img_file
+                if img_file in OCR_CACHE:
+                    item["ocr_text"] = OCR_CACHE[img_file]
+            if item["kind"] == "file" or file_parser.extract_filename_from_text(item["text"]):
+                item["kind"] = "file"
+                self._enrich_file_message(item)
+            ordered.append(item)
+
+        if not ordered:
+            return {"added": 0, "total": len(self.messages), "today": len(self.get_today_messages())}
+
+        before_len = len(self.messages)
+        if not self.messages:
+            self.messages = ordered[-5000:]
+            self._rewrite_messages()
+        else:
+            o_keys = [(m["kind"], m["text"]) for m in ordered]
+            e_keys = [(m["kind"], m["text"]) for m in self.messages]
+
+            # Case A: Existing oldest messages appear inside the backfilled batch -> prepend everything before anchor
+            anchor_sig_len = min(3, len(e_keys))
+            anchor_sig = e_keys[:anchor_sig_len]
+            anchor_pos = -1
+            for i in range(len(o_keys) - anchor_sig_len + 1):
+                if o_keys[i : i + anchor_sig_len] == anchor_sig:
+                    anchor_pos = i
+                    break
+
+            if anchor_pos >= 0:
+                prefix = ordered[:anchor_pos]
+                # Check if backfill also captured newer messages beyond self.messages[-1]
+                tail_sig_len = min(3, len(e_keys))
+                tail_sig = e_keys[-tail_sig_len:]
+                suffix = []
+                for i in range(len(o_keys) - tail_sig_len, anchor_pos - 1, -1):
+                    if o_keys[i : i + tail_sig_len] == tail_sig:
+                        suffix = ordered[i + tail_sig_len :]
+                        break
+                # Backfill any missing chat_time, sender, avatar_hash, or image_file on matched existing messages
+                for j in range(min(len(self.messages), len(ordered) - anchor_pos)):
+                    src_m = ordered[anchor_pos + j]
+                    dst_m = self.messages[j]
+                    if not dst_m.get("chat_time") and src_m.get("chat_time"):
+                        dst_m["chat_time"] = src_m["chat_time"]
+                    if not dst_m.get("avatar_hash") and src_m.get("avatar_hash"):
+                        dst_m["avatar_hash"] = src_m["avatar_hash"]
+                    if not dst_m.get("sender") and src_m.get("sender"):
+                        dst_m["sender"] = src_m["sender"]
+                    if not dst_m.get("image_file") and src_m.get("image_file"):
+                        dst_m["image_file"] = src_m["image_file"]
+                self.messages = (prefix + self.messages + suffix)[-5000:]
+                self._rewrite_messages()
+            else:
+                # Case B: Suffix of ordered overlaps prefix of existing
+                back_ov = self._longest_overlap(o_keys, e_keys[: min(len(e_keys), len(o_keys))])
+                if back_ov > 0:
+                    prefix = ordered[:-back_ov]
+                    self.messages = (prefix + self.messages)[-5000:]
+                    self._rewrite_messages()
+                else:
+                    # Case C: Disjoint -> prepend any messages not already present
+                    existing_set = {(m["kind"], m["text"]) for m in self.messages}
+                    prefix = [m for m in ordered if (m["kind"], m["text"]) not in existing_set]
+                    if prefix:
+                        self.messages = (prefix + self.messages)[-5000:]
+                        self._rewrite_messages()
+
+        for it in ordered:
+            if it.get("image_file"):
+                self._schedule_image_ocr(it["image_file"])
+
+        # Reset frame anchor to newest bottom messages so live poller aligns cleanly
+        self.last_frame_keys = [(m["kind"], m["text"]) for m in self.messages[-20:]]
+        added = max(0, len(self.messages) - before_len)
+        return {"added": added, "total": len(self.messages), "today": len(self.get_today_messages())}
 
     def _rewrite_messages(self) -> None:
         tmp = self.messages_file.with_suffix(".tmp")
@@ -371,6 +582,9 @@ class GroupStore:
         cfg = load_config()
         if not (cfg.get("settings") or {}).get("enable_ocr", True):
             return
+        # If the user's active LLM supports multimodal vision, skip background OCR (send original image directly)
+        if llm_client.is_vision_supported(cfg.get("llm") or {}, allow_probe=False):
+            return
         if image_file in OCR_CACHE:
             self._apply_ocr_result(image_file, OCR_CACHE[image_file])
             return
@@ -389,6 +603,32 @@ class GroupStore:
                 OCR_PENDING.discard(image_file)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def ensure_images_ocr(self, msgs: list[dict]) -> None:
+        """On-demand OCR fallback for text-only models when images were captured while a vision model was active."""
+        cfg = load_config()
+        if not (cfg.get("settings") or {}).get("enable_ocr", True):
+            return
+        changed = False
+        for m in (msgs or [])[-12:]:
+            fname = (m.get("image_file") or "").strip()
+            if not fname or (m.get("ocr_text") or "").strip():
+                continue
+            if fname in OCR_CACHE:
+                text = OCR_CACHE[fname]
+            else:
+                img_path = MEDIA_DIR / fname
+                if not img_path.exists():
+                    continue
+                text = file_parser.ocr_image(img_path)
+                OCR_CACHE[fname] = text
+            m["ocr_text"] = text
+            with STATE_LOCK:
+                self._apply_ocr_result(fname, text)
+            changed = True
+        if changed:
+            with STATE_LOCK:
+                self._rewrite_messages()
 
     def _apply_ocr_result(self, image_file: str, ocr_text: str) -> None:
         changed = False
@@ -423,14 +663,18 @@ class GroupStore:
             if kind == "time":
                 current_chat_time = text
                 continue
+            ah = (m.get("avatar_hash") or "").strip()
+            resolved_sender = self._resolve_sender(m.get("sender") or "", ah)
             item = {
                 "captured_at": ts,
                 "chat_time": current_chat_time,
                 "kind": kind,
                 "text": text,
                 "height": int(m.get("height") or 0),
-                "sender": "",
+                "sender": resolved_sender,
             }
+            if ah:
+                item["avatar_hash"] = ah
             img_file = (m.get("image_file") or "").strip()
             if img_file:
                 item["image_file"] = img_file
@@ -439,33 +683,47 @@ class GroupStore:
             frame_items.append(item)
 
         preview = snap.get("session_preview")
+        exact_upgraded = False
         if frame_items and preview and preview.get("sender") and preview.get("text"):
             last_msg = frame_items[-1]
             p_norm = normalize_spaces(preview["text"])
             m_norm = normalize_spaces(last_msg["text"])
             if p_norm and m_norm and (m_norm.startswith(p_norm[:8]) or p_norm.startswith(m_norm[:8])):
                 last_msg["sender"] = preview["sender"]
+                if last_msg.get("avatar_hash"):
+                    exact_upgraded = self._record_exact_avatar(last_msg["avatar_hash"], preview["sender"])
 
-        new_items = self._align_new(frame_items)
+        new_items = self._align_and_merge(frame_items)
+        file_enriched = False
         for ni in new_items:
             if ni.get("kind") == "file" or file_parser.extract_filename_from_text(ni.get("text", "")):
                 ni["kind"] = "file"
-                self._enrich_file_message(ni)
-        self._append_messages(new_items)
+                if self._enrich_file_message(ni):
+                    file_enriched = True
+        if file_enriched:
+            self._rewrite_messages()
 
-        # Backfill image_file onto already-recorded visible image messages if window was previously minimized
-        updated_media = False
+        # Backfill image_file, sender nickname & avatar_hash onto already-recorded visible messages
+        updated_existing = exact_upgraded
         for fi in frame_items:
-            img_f = fi.get("image_file")
-            if not img_f:
-                continue
-            for existing in reversed(self.messages[-40:]):
-                if existing.get("kind") == "image" and existing.get("chat_time") == fi.get("chat_time") and not existing.get("image_file"):
-                    existing["image_file"] = img_f
-                    updated_media = True
+            fi_ah = (fi.get("avatar_hash") or "").strip()
+            fi_sender = self._resolve_sender(fi.get("sender") or "", fi_ah)
+            img_f = (fi.get("image_file") or "").strip()
+            for existing in reversed(self.messages[-50:]):
+                if existing.get("kind") == fi.get("kind") and existing.get("text") == fi.get("text"):
+                    if fi_ah and not existing.get("avatar_hash"):
+                        existing["avatar_hash"] = fi_ah
+                        updated_existing = True
+                    if fi_sender and (not existing.get("sender") or (fi_ah and (self.avatar_map.get(fi_ah) or {}).get("exact") and existing.get("sender") != fi_sender)):
+                        existing["sender"] = fi_sender
+                        updated_existing = True
+                    if img_f and existing.get("kind") == "image" and not existing.get("image_file"):
+                        existing["image_file"] = img_f
+                        updated_existing = True
                     break
-            self._schedule_image_ocr(img_f)
-        if updated_media:
+            if img_f:
+                self._schedule_image_ocr(img_f)
+        if updated_existing:
             self._rewrite_messages()
 
     @staticmethod
@@ -577,12 +835,27 @@ class AppState:
             gname_map = {g["id"]: g["name"] for g in (cfg.get("groups") or [])}
             for gid, snap in results.items():
                 if gid in self.stores and isinstance(snap, dict):
-                    self.stores[gid].ingest(snap, ts)
                     gn = gname_map.get(gid, "")
                     md = str(snap.get("mode") or "")
                     hwnd = int(snap.get("hwnd") or 0)
                     pid = int(snap.get("pid") or 0)
+                    # Skip ingesting mid-scroll frames while silent history backfill is running for this group
+                    if gid not in BACKFILL_RUNNING:
+                        self.stores[gid].ingest(snap, ts)
                     CLOAK.observe_group_window(gid, gn, hwnd, pid, md)
+                    # Auto-backfill today's history once when a newly added group's independent window connects
+                    if (
+                        md == "independent_window"
+                        and gid not in AUTO_BACKFILLED
+                        and gid not in BACKFILL_RUNNING
+                        and len(self.stores[gid].messages) < 60
+                    ):
+                        AUTO_BACKFILLED.add(gid)
+                        threading.Thread(
+                            target=_delayed_auto_backfill,
+                            args=(gid, "today"),
+                            daemon=True,
+                        ).start()
 
 
 STATE = AppState()
@@ -720,6 +993,63 @@ def probe_wechat_group(group_name: str) -> dict:
         "message": f"微信里没看到「{name}」，可能改名或被折叠了{hint}。",
         "open_chats": open_chats,
     }
+
+
+def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
+    """Silently scroll up via background WM_MOUSEWHEEL and prepend historical messages in chronological order."""
+    if range_key not in ("today", "3days", "week"):
+        range_key = "today"
+    cfg = load_config()
+    grp = next((g for g in (cfg.get("groups") or []) if g.get("id") == group_id), None)
+    store = STATE.get_store(group_id)
+    if not grp or not store:
+        return {"ok": False, "error": "未找到对应的微信群"}
+    with STATE_LOCK:
+        if group_id in BACKFILL_RUNNING:
+            return {"ok": False, "error": "该群正在后台补录历史消息，请稍候。"}
+        BACKFILL_RUNNING.add(group_id)
+    try:
+        b64 = base64.b64encode(grp["name"].encode("utf-8")).decode("ascii")
+        timeout_sec = 45 if range_key == "today" else (75 if range_key == "3days" else 110)
+        res = run_ps_reader(
+            ["-MediaDir", str(MEDIA_DIR), "-BackfillGroupB64", b64, "-BackfillRange", range_key],
+            timeout=timeout_sec,
+        )
+        if not res.get("ok"):
+            err = res.get("error") or "补录失败"
+            msg_map = {
+                "wechat_closed": "电脑微信未打开，请先打开微信。",
+                "window_not_open": "未找到该群打开的窗口，请在微信双击该群弹出小窗后再补录。",
+                "chat_list_not_found": "未定位到群聊消息列表，请确认微信版本为 4.0+。",
+            }
+            return {"ok": False, "error": msg_map.get(err, f"补录失败：{err}")}
+        raw_msgs = res.get("messages") or []
+        if isinstance(raw_msgs, dict):
+            raw_msgs = [raw_msgs]
+        ts = res.get("ts") or now_iso()
+        with STATE_LOCK:
+            merged = store.merge_backfill(raw_msgs, ts)
+        return {
+            "ok": True,
+            "range": range_key,
+            "steps": int(res.get("steps") or 0),
+            "reached_cutoff": bool(res.get("reached_cutoff")),
+            "reached_top": bool(res.get("reached_top")),
+            **merged,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"后台补录异常：{exc}"}
+    finally:
+        with STATE_LOCK:
+            BACKFILL_RUNNING.discard(group_id)
+
+
+def _delayed_auto_backfill(group_id: str, range_key: str = "today") -> None:
+    # Let cloak move the independent window cleanly off-screen first
+    time.sleep(0.9)
+    if STOP_EVENT.is_set():
+        return
+    run_backfill_group(group_id, range_key)
 
 
 def reader_loop() -> None:
@@ -877,6 +1207,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             "member_count": st.member_count if st else "",
                             "today_count": len(st.get_today_messages()) if st else 0,
                             "total_count": len(st.messages) if st else 0,
+                            "backfilling": gid in BACKFILL_RUNNING,
                             "last_poll_at": st.last_poll_at if st else "",
                         }
                     )
@@ -886,6 +1217,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 raw_key = llm_cfg.pop("api_key", "")
                 llm_cfg["has_api_key"] = bool(raw_key.strip())
                 llm_cfg["api_key_masked"] = llm_client.mask_api_key(raw_key)
+                llm_cfg["vision_status"] = llm_client.get_vision_status(cfg.get("llm") or {})
+                llm_cfg["vision_supported"] = llm_cfg["vision_status"] == "vision"
 
                 # Optional active group details
                 active_gid = ""
@@ -1153,15 +1486,20 @@ class AppHandler(BaseHTTPRequestHandler):
             with AGENT_JOBS_LOCK:
                 AGENT_JOBS[jid] = job_state
 
-            resolved_atts = [
-                {
+            resolved_atts = []
+            for a in raw_attachments:
+                item = {
                     "name": a.get("name", "附件"),
                     "kind": a.get("kind", "file"),
+                    "mime": a.get("mime", "image/png"),
                     "text": a.get("text", ""),
                     "preview_url": a.get("preview_url", ""),
                 }
-                for a in raw_attachments
-            ]
+                if item["kind"] == "image" and a.get("saved_name"):
+                    p = UPLOADS_DIR / str(a["saved_name"])
+                    if p.exists() and p.stat().st_size <= 6 * 1024 * 1024:
+                        item["data_b64"] = base64.b64encode(p.read_bytes()).decode("ascii")
+                resolved_atts.append(item)
 
             def _run_job() -> None:
                 def _on_step(step_dict: dict) -> None:
@@ -1189,7 +1527,11 @@ class AppHandler(BaseHTTPRequestHandler):
                         attachments=resolved_atts,
                         on_step=_on_step,
                         max_steps=6,
+                        media_dir=MEDIA_DIR,
+                        ensure_ocr_fn=store.ensure_images_ocr,
                     )
+                    # Persist any newly auto-probed vision capability into config.json
+                    _persist_vision_cache(llm_cfg)
                     ts = now_iso()
                     user_turn = {
                         "id": "m_" + uuid.uuid4().hex[:10],
@@ -1246,6 +1588,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "connected": False, "level": "error", "message": str(exc)})
+            return
+
+        if path == "/api/groups/backfill":
+            gid = str(body.get("group_id") or "").strip()
+            range_key = str(body.get("range") or "today").strip()
+            res = run_backfill_group(gid, range_key)
+            self._send_json(res)
             return
 
         if path == "/api/groups/save":
@@ -1313,10 +1662,17 @@ class AppHandler(BaseHTTPRequestHandler):
                     cfg["default_scope"] = body["default_scope"]
                 save_config(cfg)
             prov = llm_client.get_provider(llm_cfg.get("provider", ""))
+            # Auto-probe unknown/custom models in background so UI & OCR skip stay accurate
+            if llm_client.get_vision_status(llm_cfg) == "unknown":
+                def _bg_probe(c_copy: dict) -> None:
+                    llm_client.probe_vision_support(c_copy)
+                    _persist_vision_cache(c_copy)
+                threading.Thread(target=_bg_probe, args=(dict(llm_cfg),), daemon=True).start()
             self._send_json({
                 "ok": True,
                 "provider_name": prov["name"] if prov else "自定义",
                 "model": llm_cfg.get("model", ""),
+                "vision_status": llm_client.get_vision_status(llm_cfg),
             })
             return
 
@@ -1333,6 +1689,7 @@ class AppHandler(BaseHTTPRequestHandler):
             }
             try:
                 res = llm_client.test_connection(test_cfg)
+                _persist_vision_cache(test_cfg)
                 self._send_json(res)
             except llm_client.LLMError as exc:
                 self._send_json(exc.to_dict())
@@ -1362,6 +1719,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
             with STATE_LOCK:
                 cfg = load_config()
+                vcache = dict((cfg.get("llm") or {}).get("vision_cache") or {})
+                if res.get("vision_cache_key"):
+                    vcache[res["vision_cache_key"]] = bool(res.get("vision_supported"))
+                new_cfg["vision_cache"] = vcache
                 cfg["llm"] = new_cfg
                 if "default_scope" in body and body["default_scope"] in ("today", "2days", "3days", "week", "all"):
                     cfg["default_scope"] = body["default_scope"]
@@ -1390,8 +1751,13 @@ class AppHandler(BaseHTTPRequestHandler):
             saved_name = f"{uid}{ext}"
             saved_path = UPLOADS_DIR / saved_name
             saved_path.write_bytes(raw)
-            parsed = file_parser.parse_file(saved_path)
             is_img = ext in (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+            # Skip OCR for uploaded images when user's active LLM supports multimodal vision
+            cfg_now = load_config()
+            if is_img and llm_client.is_vision_supported(cfg_now.get("llm") or {}, allow_probe=False):
+                parsed = {"ok": True, "text": "", "error": ""}
+            else:
+                parsed = file_parser.parse_file(saved_path)
             self._send_json(
                 {
                     "ok": True,
@@ -1480,7 +1846,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     history=history,
                     question=question,
                     attachments=resolved_atts,
+                    media_dir=MEDIA_DIR,
+                    ensure_ocr_fn=store.ensure_images_ocr,
                 )
+                _persist_vision_cache(llm_cfg)
             except llm_client.LLMError as exc:
                 self._send_json(exc.to_dict(), status=HTTPStatus.BAD_GATEWAY)
                 return

@@ -257,6 +257,8 @@ class TaskScheduler:
                 question=task.get("prompt") or "请整理本群最新信息并输出表格。",
                 default_scope=task.get("range") or "today",
                 max_steps=6,
+                media_dir=self.data_root / "media",
+                ensure_ocr_fn=getattr(store, "ensure_images_ocr", None),
             )
 
             run_entry = {

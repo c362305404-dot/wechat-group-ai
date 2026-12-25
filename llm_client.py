@@ -1,9 +1,13 @@
+import base64
 import json
+import re
 import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+from typing import Callable
 
 PROVIDERS = [
     {
@@ -28,7 +32,7 @@ PROVIDERS = [
         "protocol": "openai",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "default_model": "glm-4-flash",
-        "models": ["glm-4-flash", "glm-4-plus"],
+        "models": ["glm-4-flash", "glm-4v-flash", "glm-4-plus", "glm-4.5v"],
         "key_url": "https://open.bigmodel.cn/usercenter/apikeys",
         "billing_url": "https://open.bigmodel.cn/finance/overview",
     },
@@ -41,7 +45,7 @@ PROVIDERS = [
         "protocol": "openai",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen-plus",
-        "models": ["qwen-plus", "qwen-max", "qwen-turbo"],
+        "models": ["qwen-plus", "qwen-vl-plus", "qwen-vl-max", "qwen-max"],
         "key_url": "https://bailian.console.aliyun.com/?apiKey=1",
         "billing_url": "https://bailian.console.aliyun.com/",
     },
@@ -54,7 +58,7 @@ PROVIDERS = [
         "protocol": "openai",
         "base_url": "https://api.moonshot.cn/v1",
         "default_model": "moonshot-v1-8k",
-        "models": ["moonshot-v1-8k", "moonshot-v1-32k"],
+        "models": ["moonshot-v1-8k", "moonshot-v1-8k-vision-preview", "kimi-k2.5"],
         "key_url": "https://platform.moonshot.cn/console/api-keys",
         "billing_url": "https://platform.moonshot.cn/console/pay",
     },
@@ -66,8 +70,8 @@ PROVIDERS = [
         "overseas": False,
         "protocol": "openai",
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-        "default_model": "doubao-1-5-pro-32k-250115",
-        "models": ["doubao-1-5-pro-32k-250115", "doubao-1-5-lite-32k-250115"],
+        "default_model": "doubao-1-5-vision-pro-32k-250115",
+        "models": ["doubao-1-5-vision-pro-32k-250115", "doubao-seed-1-6-250615", "doubao-1-5-pro-32k-250115"],
         "key_url": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
         "billing_url": "https://console.volcengine.com/finance/overview",
     },
@@ -91,8 +95,37 @@ SYSTEM_PROMPT = """你是一位精准、克制的微信群聊信息分析助手�
 请严格遵守以下分析与输出原则：
 1. **自动识别上下文关系与背景**：不要逐条复述流水账。主动串联前后消息的指代关系、事件来龙去脉、人物角色与因果逻辑；遇到多人接龙、补充、改口或推翻前文时，以**最新共识**为准并简要说明变化。
 2. **统计类场景自动用表格渲染**：凡涉及统计、汇总、对比、分工、排期、报价/费用/AA账目、人数/房间分配、采购清单、接龙投票等具有多维结构的信息，**直接输出标准 Markdown 表格**（若适合汇总，请在最后一行加「合计」或「总计」行）。纯简单问答或无多维对比的普通通知，则用精简段落/要点即可，不要硬凑空表。
-3. **精炼直给、忠于事实**：先给核心结论，再给表格或关键要点；严禁编造聊天记录中未出现的数字、人名、日期或结论。若聊天里包含「[图片]」「[语音]」等媒体占位且无文字说明，如实标注即可。
+3. **精炼直给、忠于事实**：先给核心结论，再给表格或关键要点；严禁编造聊天记录中未出现的数字、人名、日期或结论。若群消息附带了原图（如「图 #1」），请直接仔细阅读图片中的文字、价格、商品细节与表格内容；若无原图且无识别文字，如实标注即可。
 4. **自然承接多轮追问**：结合之前的问答历史回答追问，保持口径一致。"""
+
+# Valid 8x8 white PNG used to safely probe multimodal capability on unknown/custom endpoints
+_PROBE_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADklEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO"
+    "9TXL0Y4OHwAAAABJRU5ErkJggg=="
+)
+
+# Runtime cache: "protocol|base_url|model" -> bool
+VISION_CAP_CACHE: dict[str, bool] = {}
+
+_VISION_TRUE_RE = re.compile(
+    r"(vision|[-_]vl\b|vl[-_]|qvq|omni|multimodal|pixtral|llava|internvl|minicpm-v|"
+    r"gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|chatgpt-4o|\bo1\b|\bo3\b|\bo4-mini|"
+    r"gemini-|claude-3|claude-4|claude-sonnet|claude-opus|claude-haiku|"
+    r"glm-4(?:\.\d+)?v|kimi-k2\.5|kimi-latest|"
+    r"doubao-seed-1[-.]6|doubao-seed-2|llama-4|gemma-3)",
+    re.IGNORECASE,
+)
+
+_VISION_FALSE_RE = re.compile(
+    r"(^deepseek-(chat|reasoner|r1|v3)(?:[-.]|$)|"
+    r"^glm-4-(flash|plus|air|long|flashx)(?:[-.]|$)|"
+    r"^qwen-(plus|turbo|max|long)(?:[-.]|$)|"
+    r"^moonshot-v1-(8k|32k|128k)$|"
+    r"^doubao-(1[-.]5-)?(pro|lite)-|"
+    r"^o[13]-mini\b|"
+    r"gpt-3\.5|text-embedding)",
+    re.IGNORECASE,
+)
 
 
 class LLMError(RuntimeError):
@@ -136,6 +169,103 @@ def mask_api_key(key: str) -> str:
     if len(k) <= 8:
         return "*" * len(k)
     return f"{k[:4]}****{k[-4:]}"
+
+
+def _vision_cache_key(cfg: dict) -> str:
+    proto = (cfg.get("protocol") or "openai").strip().lower()
+    base = (cfg.get("base_url") or "").strip().rstrip("/").lower()
+    model = (cfg.get("model") or "").strip().lower()
+    return f"{proto}|{base}|{model}"
+
+
+def classify_model_vision(cfg: dict) -> bool | None:
+    """Fast heuristic check: True (known multimodal), False (known text-only), None (unknown/custom)."""
+    proto = (cfg.get("protocol") or "openai").strip().lower()
+    if proto == "gemini":
+        return True
+    model = (cfg.get("model") or "").strip()
+    if not model:
+        return False
+    if _VISION_FALSE_RE.search(model):
+        return False
+    if _VISION_TRUE_RE.search(model):
+        return True
+    return None
+
+
+def record_vision_capability(cfg: dict, supported: bool) -> None:
+    key = _vision_cache_key(cfg)
+    if key:
+        VISION_CAP_CACHE[key] = bool(supported)
+
+
+def probe_vision_support(cfg: dict) -> bool:
+    """Safely send a tiny 8x8 PNG to verify if an unknown/custom model endpoint accepts vision input."""
+    proto = (cfg.get("protocol") or "openai").strip().lower()
+    if proto == "gemini":
+        record_vision_capability(cfg, True)
+        return True
+    if not (cfg.get("api_key") or "").strip():
+        return False
+    try:
+        mm_msg = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Reply OK"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_PROBE_PNG_B64}"}},
+                ],
+            }
+        ]
+        _call_openai_compat(cfg, mm_msg, max_tokens=16, timeout=15)
+        record_vision_capability(cfg, True)
+        return True
+    except LLMError as exc:
+        # Only cache False on model/request capability rejection, not transient network/rate-limit errors
+        if exc.code in ("http_error", "model_not_found", "empty_response", "forbidden"):
+            record_vision_capability(cfg, False)
+        return False
+    except Exception:
+        return False
+
+
+def is_vision_supported(cfg: dict, allow_probe: bool = False) -> bool:
+    """Determine if configured LLM supports direct image input (heuristic -> persisted/runtime cache -> optional probe)."""
+    if not cfg or not (cfg.get("model") or "").strip():
+        return False
+    key = _vision_cache_key(cfg)
+    if key in VISION_CAP_CACHE:
+        return VISION_CAP_CACHE[key]
+    persisted = cfg.get("vision_cache")
+    if isinstance(persisted, dict) and key in persisted:
+        val = bool(persisted[key])
+        VISION_CAP_CACHE[key] = val
+        return val
+    known = classify_model_vision(cfg)
+    if known is not None:
+        VISION_CAP_CACHE[key] = known
+        return known
+    if allow_probe and (cfg.get("api_key") or "").strip():
+        return probe_vision_support(cfg)
+    return False
+
+
+def get_vision_status(cfg: dict) -> str:
+    """Returns 'vision', 'text', or 'unknown' without making network calls."""
+    if not cfg or not (cfg.get("model") or "").strip():
+        return "text"
+    key = _vision_cache_key(cfg)
+    if key in VISION_CAP_CACHE:
+        return "vision" if VISION_CAP_CACHE[key] else "text"
+    persisted = cfg.get("vision_cache")
+    if isinstance(persisted, dict) and key in persisted:
+        return "vision" if bool(persisted[key]) else "text"
+    known = classify_model_vision(cfg)
+    if known is True:
+        return "vision"
+    if known is False:
+        return "text"
+    return "unknown"
 
 
 def _classify_http_error(err: urllib.error.HTTPError, cfg: dict) -> LLMError:
@@ -293,11 +423,70 @@ def _call_gemini_native(cfg: dict, system_prompt: str, turns: list[dict], max_to
     return text
 
 
-def format_chat_transcript(messages: list[dict]) -> str:
+def build_multimodal_content(protocol: str, text: str, images: list[dict], max_images: int = 8) -> str | list[dict]:
+    """Pack text + base64 PNG/JPEG images into OpenAI or Gemini native multimodal content array."""
+    usable = [im for im in (images or []) if im.get("data")][:max_images]
+    if not usable:
+        return text
+    if protocol == "gemini":
+        parts: list[dict] = [{"type": "text", "text": text}]
+        for im in usable:
+            if im.get("label"):
+                parts.append({"type": "text", "text": f"[{im['label']}]"})
+            parts.append({"type": "image_inline", "mime": im.get("mime", "image/png"), "data": im["data"]})
+        return parts
+    parts = [{"type": "text", "text": text}]
+    for im in usable:
+        if im.get("label"):
+            parts.append({"type": "text", "text": f"[{im['label']}]"})
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{im.get('mime', 'image/png')};base64,{im['data']}",
+                    "detail": "high",
+                },
+            }
+        )
+    return parts
+
+
+def format_chat_transcript_with_images(
+    messages: list[dict],
+    media_dir: Path | None = None,
+    direct_vision: bool = False,
+    max_images: int = 8,
+) -> tuple[str, list[dict]]:
+    """Format group messages into transcript; when direct_vision=True, attach crisp PNG images instead of OCR."""
     if not messages:
-        return "（无记录）"
+        return "（无记录）", []
+
+    # Select up to max_images most recent messages that have a valid captured image file on disk
+    selected_img_indices: dict[int, int] = {}
+    collected_images: list[dict] = []
+    if direct_vision and media_dir is not None:
+        img_candidates: list[tuple[int, Path, str]] = []
+        for idx, m in enumerate(messages):
+            fname = (m.get("image_file") or "").strip()
+            if not fname:
+                continue
+            p = media_dir / fname
+            if p.exists() and 128 <= p.stat().st_size <= 4 * 1024 * 1024:
+                img_candidates.append((idx, p, fname))
+        for img_no, (idx, p, fname) in enumerate(img_candidates[-max_images:], 1):
+            try:
+                b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                selected_img_indices[idx] = img_no
+                m = messages[idx]
+                t_hint = (m.get("chat_time") or "").strip()
+                s_hint = (m.get("sender") or "").strip()
+                lbl = f"群图片 #{img_no}" + (f" ({t_hint} {s_hint})".strip() if (t_hint or s_hint) else "")
+                collected_images.append({"mime": "image/png", "data": b64, "label": lbl, "filename": fname})
+            except OSError:
+                continue
+
     lines = []
-    for m in messages:
+    for idx, m in enumerate(messages):
         d = str(m.get("captured_at", ""))[:10]
         t = (m.get("chat_time") or "").strip()
         ts_str = f"{d} {t}".strip() if t and not any(x in t for x in ("昨天", "前天", "年", "月", "星期", "周")) else (t or d)
@@ -308,19 +497,30 @@ def format_chat_transcript(messages: list[dict]) -> str:
             body = f"[{kind}] {body}"
         prefix = f"[{ts_str}] " if ts_str else ""
         head = f"{prefix}{sender}：{body}" if sender else f"{prefix}{body}"
-        ocr_text = (m.get("ocr_text") or "").strip()
+
+        if idx in selected_img_indices:
+            head += f"（已附群图片 #{selected_img_indices[idx]}，请直接看图识别内容）"
+        else:
+            ocr_text = (m.get("ocr_text") or "").strip()
+            if ocr_text:
+                head += f"\n  ↳ [图片识别文字]\n{ocr_text}"
+            elif kind == "image":
+                head += "（图片缩略图未识别出可读文字）"
+
         extracted_text = (m.get("extracted_text") or "").strip()
-        if ocr_text:
-            head += f"\n  ↳ [图片识别文字]\n{ocr_text}"
-        elif kind == "image":
-            head += "（图片缩略图未识别出可读文字）"
         if extracted_text:
             fname = m.get("file_name") or body
             head += f"\n  ↳ [文件内容：{fname}]\n{extracted_text}"
         elif m.get("file_pending"):
             head += "（群文件尚未在电脑微信点击下载，暂无法读取正文）"
         lines.append(head)
-    return "\n".join(lines)
+
+    return "\n".join(lines), collected_images
+
+
+def format_chat_transcript(messages: list[dict]) -> str:
+    text, _ = format_chat_transcript_with_images(messages, media_dir=None, direct_vision=False)
+    return text
 
 
 def test_connection(cfg: dict) -> dict:
@@ -331,6 +531,15 @@ def test_connection(cfg: dict) -> dict:
     else:
         reply = _call_openai_compat(cfg, [{"role": "user", "content": "请仅回复OK"}], max_tokens=64, timeout=25)
     elapsed_ms = int((time.time() - t0) * 1000)
+
+    # Auto-detect multimodal capability (probing unknown/custom endpoints transparently)
+    known = classify_model_vision(cfg)
+    if known is not None:
+        vision_supported = known
+        record_vision_capability(cfg, vision_supported)
+    else:
+        vision_supported = probe_vision_support(cfg)
+
     prov = get_provider(cfg.get("provider", ""))
     return {
         "ok": True,
@@ -338,6 +547,8 @@ def test_connection(cfg: dict) -> dict:
         "elapsed_ms": elapsed_ms,
         "model": cfg.get("model", ""),
         "provider_name": prov["name"] if prov else "自定义",
+        "vision_supported": vision_supported,
+        "vision_cache_key": _vision_cache_key(cfg),
     }
 
 
@@ -349,33 +560,51 @@ def chat_analyze(
     history: list[dict],
     question: str,
     attachments: list[dict] | None = None,
+    media_dir: Path | None = None,
+    ensure_ocr_fn: Callable[[list[dict]], None] | None = None,
 ) -> dict:
     protocol = (cfg.get("protocol") or "openai").strip().lower()
-    transcript = format_chat_transcript(context_messages)
+    has_group_images = bool(media_dir and any((m.get("image_file") or "").strip() for m in context_messages))
+    has_att_images = any(a.get("kind") == "image" and a.get("data_b64") for a in (attachments or []))
 
-    att_sections = []
-    vision_images = []
-    for att in attachments or []:
-        name = att.get("name") or "附件"
-        kind = att.get("kind") or "file"
-        txt = (att.get("text") or "").strip()
-        if kind == "image":
-            if txt:
-                att_sections.append(f"【附加图片：{name}（OCR识别文字）】\n{txt}")
+    # Automatically check (and probe once for custom models) whether the configured LLM supports multimodal vision
+    vision_ok = is_vision_supported(cfg, allow_probe=(has_group_images or has_att_images))
+
+    if not vision_ok and has_group_images and ensure_ocr_fn:
+        ensure_ocr_fn(context_messages)
+
+    def _build_payload(use_vision: bool) -> tuple[str, list[dict]]:
+        transcript, grp_imgs = format_chat_transcript_with_images(
+            context_messages,
+            media_dir=media_dir,
+            direct_vision=use_vision,
+            max_images=8,
+        )
+        att_sections = []
+        att_imgs = []
+        for idx_a, att in enumerate(attachments or [], 1):
+            name = att.get("name") or "附件"
+            kind = att.get("kind") or "file"
+            txt = (att.get("text") or "").strip()
+            if kind == "image":
+                if use_vision and att.get("data_b64"):
+                    att_sections.append(f"【用户附加图片 #{idx_a}：{name}（已附原图，请直接查看）】")
+                    att_imgs.append({"mime": att.get("mime") or "image/png", "data": att["data_b64"], "label": f"附加图片 #{idx_a}: {name}"})
+                elif txt:
+                    att_sections.append(f"【附加图片：{name}（OCR识别文字）】\n{txt}")
+                else:
+                    att_sections.append(f"【附加图片：{name}】")
             else:
-                att_sections.append(f"【附加图片：{name}】")
-            if att.get("data_b64"):
-                vision_images.append({"mime": att.get("mime") or "image/png", "data": att["data_b64"]})
-        else:
-            att_sections.append(f"【附加文件：{name}】\n{txt or '（未提取到文字）'}")
+                att_sections.append(f"【附加文件：{name}】\n{txt or '（未提取到文字）'}")
 
-    att_block = ("\n\n" + "\n\n".join(att_sections)) if att_sections else ""
-    user_text = (
-        f"【目标微信群】{group_name}\n"
-        f"【聊天记录范围】{scope_label}（共 {len(context_messages)} 条）\n"
-        f"【群聊记录原文】\n{transcript}{att_block}\n\n"
-        f"【用户当前问题 / 整理要求】\n{question}"
-    )
+        att_block = ("\n\n" + "\n\n".join(att_sections)) if att_sections else ""
+        user_text = (
+            f"【目标微信群】{group_name}\n"
+            f"【聊天记录范围】{scope_label}（共 {len(context_messages)} 条）\n"
+            f"【群聊记录原文】\n{transcript}{att_block}\n\n"
+            f"【用户当前问题 / 整理要求】\n{question}"
+        )
+        return user_text, [*grp_imgs, *att_imgs]
 
     recent_turns = [
         {"role": h["role"], "content": h["content"].strip()}
@@ -384,49 +613,36 @@ def chat_analyze(
     ]
 
     t0 = time.time()
-    if protocol == "gemini":
-        if vision_images:
-            parts = [{"type": "text", "text": user_text}] + [
-                {"type": "image_inline", "mime": im["mime"], "data": im["data"]} for im in vision_images[:4]
-            ]
-            turns_mm = [*recent_turns, {"role": "user", "content": parts}]
-            try:
-                answer = _call_gemini_native(cfg, SYSTEM_PROMPT, turns_mm, max_tokens=None, timeout=90)
-            except LLMError:
-                answer = _call_gemini_native(cfg, SYSTEM_PROMPT, [*recent_turns, {"role": "user", "content": user_text}], max_tokens=None, timeout=90)
-        else:
-            answer = _call_gemini_native(cfg, SYSTEM_PROMPT, [*recent_turns, {"role": "user", "content": user_text}], max_tokens=None, timeout=90)
+    user_text, all_images = _build_payload(use_vision=vision_ok)
+    vision_used = bool(vision_ok and all_images)
+
+    def _invoke(text_body: str, imgs: list[dict]) -> str:
+        content = build_multimodal_content(protocol, text_body, imgs, max_images=10)
+        if protocol == "gemini":
+            return _call_gemini_native(cfg, SYSTEM_PROMPT, [*recent_turns, {"role": "user", "content": content}], max_tokens=None, timeout=90)
+        return _call_openai_compat(
+            cfg,
+            [{"role": "system", "content": SYSTEM_PROMPT}, *recent_turns, {"role": "user", "content": content}],
+            max_tokens=None,
+            timeout=90,
+        )
+
+    if vision_used:
+        try:
+            answer = _invoke(user_text, all_images)
+        except LLMError as exc:
+            # If endpoint rejected multimodal input, record False, run on-demand OCR, and fall back seamlessly
+            if exc.code in ("http_error", "model_not_found", "empty_response"):
+                record_vision_capability(cfg, False)
+                vision_used = False
+                if has_group_images and ensure_ocr_fn:
+                    ensure_ocr_fn(context_messages)
+                fallback_text, _ = _build_payload(use_vision=False)
+                answer = _invoke(fallback_text, [])
+            else:
+                raise
     else:
-        if vision_images:
-            mm_content = [{"type": "text", "text": user_text}] + [
-                {"type": "image_url", "image_url": {"url": f"data:{im['mime']};base64,{im['data']}"}}
-                for im in vision_images[:4]
-            ]
-            try:
-                answer = _call_openai_compat(
-                    cfg,
-                    [{"role": "system", "content": SYSTEM_PROMPT}, *recent_turns, {"role": "user", "content": mm_content}],
-                    max_tokens=None,
-                    timeout=90,
-                )
-            except LLMError as exc:
-                # Fallback gracefully to OCR text when user's selected model is text-only
-                if exc.code in ("http_error", "model_not_found", "empty_response"):
-                    answer = _call_openai_compat(
-                        cfg,
-                        [{"role": "system", "content": SYSTEM_PROMPT}, *recent_turns, {"role": "user", "content": user_text}],
-                        max_tokens=None,
-                        timeout=90,
-                    )
-                else:
-                    raise
-        else:
-            answer = _call_openai_compat(
-                cfg,
-                [{"role": "system", "content": SYSTEM_PROMPT}, *recent_turns, {"role": "user", "content": user_text}],
-                max_tokens=None,
-                timeout=90,
-            )
+        answer = _invoke(user_text, [])
 
     elapsed_ms = int((time.time() - t0) * 1000)
     prov = get_provider(cfg.get("provider", ""))
@@ -435,4 +651,6 @@ def chat_analyze(
         "elapsed_ms": elapsed_ms,
         "model": cfg.get("model", ""),
         "provider_name": prov["name"] if prov else "自定义",
+        "vision_used": vision_used,
+        "vision_image_count": len(all_images) if vision_used else 0,
     }

@@ -6,6 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
@@ -24,13 +25,36 @@ function Await-WinRT($WinRtTask, [Type]$ResultType) {
     return $netTask.Result
 }
 
+$tmpUpscaled = ""
 try {
     $fullPath = [System.IO.Path]::GetFullPath($ImagePath)
     if (-not (Test-Path $fullPath)) {
         throw "File not found: $fullPath"
     }
 
-    $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($fullPath)) ([Windows.Storage.StorageFile])
+    # Upscale small tightly-cropped chat thumbnails 2x in temp before WinRT OCR for sharper CJK recognition
+    $ocrInputPath = $fullPath
+    $srcImg = [System.Drawing.Image]::FromFile($fullPath)
+    try {
+        if ($srcImg.Width -lt 520 -or $srcImg.Height -lt 360) {
+            $scale = if ($srcImg.Width -lt 260) { 3 } else { 2 }
+            $up = New-Object System.Drawing.Bitmap(($srcImg.Width * $scale), ($srcImg.Height * $scale))
+            $g = [System.Drawing.Graphics]::FromImage($up)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $g.DrawImage($srcImg, 0, 0, $up.Width, $up.Height)
+            $g.Dispose()
+            $tmpUpscaled = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ("wxocr_" + [guid]::NewGuid().ToString("N") + ".png"))
+            $up.Save($tmpUpscaled, [System.Drawing.Imaging.ImageFormat]::Png)
+            $up.Dispose()
+            $ocrInputPath = $tmpUpscaled
+        }
+    } finally {
+        $srcImg.Dispose()
+    }
+
+    $file = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($ocrInputPath)) ([Windows.Storage.StorageFile])
     $stream = Await-WinRT ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
     try {
         $decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
@@ -59,7 +83,6 @@ try {
     foreach ($ln in $ocrRes.Lines) {
         $t = [string]$ln.Text
         if ($t -and $t.Trim().Length -gt 0) {
-            # Remove artificial spaces inserted by Windows OCR between CJK characters
             $clean = [regex]::Replace($t.Trim(), '(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '')
             $lines += $clean
         }
@@ -69,4 +92,8 @@ try {
 } catch {
     $err = [ordered]@{ ok = $false; text = ""; error = $_.Exception.Message }
     [Console]::Out.WriteLine(($err | ConvertTo-Json -Compress))
+} finally {
+    if ($tmpUpscaled -and (Test-Path $tmpUpscaled)) {
+        Remove-Item $tmpUpscaled -Force -ErrorAction SilentlyContinue
+    }
 }
