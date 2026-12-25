@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+import app_logger
+
 IS_WINDOWS = sys.platform == "win32"
 
 GWL_EXSTYLE = -20
@@ -101,10 +103,21 @@ if IS_WINDOWS:
     _user32.GetWindowThreadProcessId.restype = wt.DWORD
     _user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
     _user32.AttachThreadInput.restype = wt.BOOL
+    _user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    _user32.GetWindowTextW.restype = ctypes.c_int
+    _user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    _user32.GetClassNameW.restype = ctypes.c_int
+    _ENUM_WND_PROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    _user32.EnumWindows.argtypes = [_ENUM_WND_PROC, wt.LPARAM]
+    _user32.EnumWindows.restype = wt.BOOL
     _user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     _user32.GetSystemMetrics.restype = ctypes.c_int
     _user32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
     _user32.SystemParametersInfoW.restype = wt.BOOL
+
+    _kernel32_err = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32_err.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
+    _kernel32_err.CreateMutexW.restype = wt.HANDLE
 
     if hasattr(_user32, "GetWindowLongPtrW"):
         _get_win_long = _user32.GetWindowLongPtrW
@@ -207,20 +220,102 @@ def _get_window_pid(hwnd: int) -> int:
     return int(pid.value)
 
 
-def _is_weixin_pid(pid: int) -> bool:
+def _get_process_image_name(pid: int) -> str:
     if not IS_WINDOWS or pid <= 0:
-        return False
+        return ""
     hproc = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not hproc:
-        return False
+        return ""
     try:
         buf = ctypes.create_unicode_buffer(512)
         size = wt.DWORD(512)
         if _kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
-            return Path(buf.value).name.lower() == "weixin.exe"
-        return False
+            return Path(buf.value).name.lower()
+        return ""
     finally:
         _kernel32.CloseHandle(hproc)
+
+
+def _is_weixin_pid(pid: int) -> bool:
+    return _get_process_image_name(pid) == "weixin.exe"
+
+
+def acquire_single_instance_mutex(name: str = "Local\\WeChatGroupAI_SingleInstance_v1") -> tuple[int, bool]:
+    """Acquire an OS-level named mutex. Returns (handle, already_exists)."""
+    if not IS_WINDOWS:
+        return 0, False
+    ctypes.set_last_error(0)
+    handle = int(_kernel32_err.CreateMutexW(None, False, name) or 0)
+    err = ctypes.get_last_error()
+    return handle, (err == 183)  # ERROR_ALREADY_EXISTS
+
+
+def _get_window_title(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(512)
+    n = _user32.GetWindowTextW(hwnd, buf, 512)
+    return buf.value if n > 0 else ""
+
+
+def _get_window_class(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(128)
+    n = _user32.GetClassNameW(hwnd, buf, 128)
+    return buf.value if n > 0 else ""
+
+
+def find_app_window(title_exact: str = "微信群 AI 助手") -> int:
+    """Locate an already-open Edge/Chrome --app desktop window for this client (never matches GitHub/docs tabs)."""
+    if not IS_WINDOWS:
+        return 0
+    exact_hits: list[int] = []
+    prefix_hits: list[int] = []
+
+    def _cb(hwnd: int, _lp: int) -> bool:
+        if not _user32.IsWindowVisible(hwnd):
+            return True
+        if _get_window_class(hwnd) != "Chrome_WidgetWin_1":
+            return True
+        title = _get_window_title(hwnd)
+        if not title:
+            return True
+        is_exact = title == title_exact
+        is_prefix = (not is_exact) and (
+            title.startswith(f"{title_exact} - ") or title.startswith(f"{title_exact} — ")
+        )
+        if not is_exact and not is_prefix:
+            return True
+        img = _get_process_image_name(_get_window_pid(hwnd))
+        if img not in ("msedge.exe", "chrome.exe"):
+            return True
+        if is_exact:
+            exact_hits.append(int(hwnd))
+        else:
+            prefix_hits.append(int(hwnd))
+        return True
+
+    cb_ref = _ENUM_WND_PROC(_cb)
+    _user32.EnumWindows(cb_ref, 0)
+    if exact_hits:
+        return exact_hits[0]
+    if prefix_hits:
+        return prefix_hits[0]
+    return 0
+
+
+def focus_app_window(title_exact: str = "微信群 AI 助手", cached_hwnd: int = 0) -> int:
+    """Restore (if minimized) and bring an existing app desktop window to the foreground. Returns hwnd or 0."""
+    if not IS_WINDOWS:
+        return 0
+    hwnd = 0
+    if cached_hwnd and _user32.IsWindow(cached_hwnd) and _user32.IsWindowVisible(cached_hwnd):
+        t = _get_window_title(cached_hwnd)
+        if t == title_exact or t.startswith(f"{title_exact} - ") or t.startswith(f"{title_exact} — "):
+            hwnd = int(cached_hwnd)
+    if not hwnd:
+        hwnd = find_app_window(title_exact)
+    if not hwnd:
+        return 0
+    _force_foreground(hwnd)
+    return hwnd
 
 
 def _is_rect_on_screen(rect: tuple[int, int, int, int]) -> bool:
@@ -336,8 +431,10 @@ class WindowCloakManager:
             }
             if auto_cloak_on and rec["group_id"]:
                 self.records[rec["group_id"]] = rec
+                app_logger.get_logger().info("cloak recover track group_id=%s hwnd=%s", rec["group_id"], hwnd)
             else:
                 self._apply_restore_hwnd(rec, focus=False)
+                app_logger.get_logger().info("cloak recover restore group_id=%s hwnd=%s", rec["group_id"], hwnd)
         self._save_disk()
 
     def start(self) -> None:
@@ -382,6 +479,7 @@ class WindowCloakManager:
         )
         rec["status"] = "cloaked"
         rec["blur_ticks"] = 0
+        app_logger.get_logger().info("cloak applied group_id=%s hwnd=%s park=(%s,%s)", rec.get("group_id"), hwnd, park_x, park_y)
         return True
 
     def _apply_restore_hwnd(self, rec: dict, focus: bool = True) -> bool:
@@ -410,6 +508,7 @@ class WindowCloakManager:
         _taskbar_tab(hwnd, show=True)
         if focus:
             _force_foreground(hwnd)
+        app_logger.get_logger().info("cloak restored group_id=%s hwnd=%s pos=(%s,%s) focus=%s", rec.get("group_id"), hwnd, rx, ry, focus)
         return True
 
     def observe_group_window(self, group_id: str, group_name: str, hwnd: int, pid: int, mode: str) -> None:
@@ -586,6 +685,7 @@ class WindowCloakManager:
                                 if rec["blur_ticks"] >= 2:
                                     # Save latest position before re-cloaking in case user moved it
                                     if self._apply_cloak_hwnd(rec, slot_idx=idx):
+                                        app_logger.get_logger().info("cloak auto-recloaked on blur group_id=%s hwnd=%s", gid, hwnd)
                                         dirty = True
                             else:
                                 rec["blur_ticks"] = 0

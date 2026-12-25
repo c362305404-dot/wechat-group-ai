@@ -30,6 +30,7 @@ $script:AsTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | 
     $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
 })[0]
 $script:NickOcrEngine = $null
+$script:NickOcrEnEngine = $null
 $script:NickOcrInitDone = $false
 $script:AvatarNickCache = @{}
 
@@ -52,6 +53,10 @@ function Get-NickOcrEngine() {
         }
         if ($null -eq $script:NickOcrEngine) {
             $script:NickOcrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+        }
+        $enLang = New-Object Windows.Globalization.Language("en-US")
+        if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($enLang)) {
+            $script:NickOcrEnEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($enLang)
         }
     } catch {
         $script:NickOcrEngine = $null
@@ -267,8 +272,16 @@ public class WxWinCap {
             int st = bd.Stride;
             byte[] buf = new byte[st * h];
             Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
-            int bgOff = 2 * st + (w / 2) * 4;
-            int bgB = buf[bgOff], bgG = buf[bgOff + 1], bgR = buf[bgOff + 2];
+            // Sample chat canvas background from 3 safe edge points (median prevents stray-pixel bias)
+            int[] bR = new int[3], bG = new int[3], bB = new int[3];
+            int[] bx = new int[] { w / 2, Math.Max(0, w - 8), Math.Max(0, w - 8) };
+            int[] by = new int[] { 2, 2, Math.Max(0, h - 3) };
+            for (int i = 0; i < 3; i++) {
+                int o = by[i] * st + bx[i] * 4;
+                bB[i] = buf[o]; bG[i] = buf[o + 1]; bR[i] = buf[o + 2];
+            }
+            Array.Sort(bR); Array.Sort(bG); Array.Sort(bB);
+            int bgR = bR[1], bgG = bG[1], bgB = bB[1];
 
             int avH = Math.Min(h - 2, 54);
             int lCnt = 0, rCnt = 0;
@@ -282,23 +295,66 @@ public class WxWinCap {
                     if (Math.Abs(buf[o + 2] - bgR) + Math.Abs(buf[o + 1] - bgG) + Math.Abs(buf[o] - bgB) > 24) rCnt++;
                 }
             }
-            if (rCnt > 350 && lCnt < 160) {
+            if (rCnt > 140 && lCnt < 80) {
                 side = "self";
                 return null;
             }
-            if (lCnt < 240) {
+            if (lCnt < 100) {
                 side = "none";
                 return null;
             }
             side = "other";
 
-            // Fast 6x6 quantized FNV-1a fingerprint of the left avatar so repeated messages hit cache in 0ms
-            int avX0 = 14, avY0 = 10, avS = 32;
+            // Forward-scan left avatar bounds [avLeft..avRight] until the pure-bg gutter before nickname/bubble (DPI-safe)
+            int avLeft = -1, avRight = -1;
+            int blankCols = 0;
+            int scanMaxX = Math.Min(w - 60, 110);
+            for (int x = 4; x < scanMaxX; x++) {
+                int c = 0;
+                for (int y = 4; y < avH; y++) {
+                    int o = y * st + x * 4;
+                    if (Math.Abs(buf[o + 2] - bgR) + Math.Abs(buf[o + 1] - bgG) + Math.Abs(buf[o] - bgB) > 24) c++;
+                }
+                if (avLeft < 0) {
+                    if (c >= 6) { avLeft = x; avRight = x; blankCols = 0; }
+                } else {
+                    if (c >= 3) {
+                        avRight = x;
+                        blankCols = 0;
+                    } else {
+                        blankCols++;
+                        if (blankCols >= 3 && (avRight - avLeft) >= 18) break;
+                    }
+                }
+            }
+            if (avLeft < 0 || (avRight - avLeft) < 18) {
+                avLeft = 16;
+                avRight = 52;
+            }
+            // Cap avatar width to valid 100%-200% DPI square so a touching badge/bubble never inflates avSize
+            if ((avRight - avLeft + 1) > 68) {
+                avRight = avLeft + 36;
+            }
+            int avSize = avRight - avLeft + 1;
+            int avTop = 10;
+            for (int y = 2; y < avH; y++) {
+                int c = 0;
+                for (int x = avLeft; x <= avRight; x++) {
+                    int o = y * st + x * 4;
+                    if (Math.Abs(buf[o + 2] - bgR) + Math.Abs(buf[o + 1] - bgG) + Math.Abs(buf[o] - bgB) > 24) c++;
+                }
+                if (c >= 6) { avTop = y; break; }
+            }
+
+            // Fast 6x6 quantized FNV-1a fingerprint strictly inside the true avatar square [avLeft..avRight]
+            int avX0 = avLeft + 2;
+            int avY0 = avTop + 2;
+            int avS = Math.Max(16, avSize - 4);
             ulong hash = 14695981039346656037UL;
             for (int gy = 0; gy < 6; gy++) {
-                int py = Math.Min(h - 1, avY0 + gy * avS / 6 + 2);
+                int py = Math.Min(h - 1, avY0 + gy * avS / 6 + 1);
                 for (int gx = 0; gx < 6; gx++) {
-                    int px = Math.Min(w - 1, avX0 + gx * avS / 6 + 2);
+                    int px = Math.Min(w - 1, avX0 + gx * avS / 6 + 1);
                     int o = py * st + px * 4;
                     byte q = (byte)(((buf[o + 2] >> 5) << 4) | ((buf[o + 1] >> 5) << 2) | (buf[o] >> 6));
                     hash ^= q;
@@ -308,25 +364,28 @@ public class WxWinCap {
             avatarHash = hash.ToString("x16").Substring(0, 12);
             if (!needStrip) return null;
 
-            // Detect first vertical text band (sender nickname above bubble) in x=58..min(w-50,420), y=2..min(h-8,40)
-            int nx0 = 58;
-            int nx1 = Math.Min(w - 50, 420);
-            int maxY = Math.Min(h - 8, 40);
+            // Detect first vertical text band (sender nickname above bubble) strictly to the right of left avatar
+            int nx0 = Math.Min(w - 60, avRight + 4);
+            int nx1 = Math.Min(w - 40, nx0 + 420);
+            int minY = Math.Max(1, avTop - 4);
+            int maxY = Math.Min(h - 6, avTop + (int)Math.Round(avSize * 0.62));
             int bandStart = -1, bandEnd = -1;
-            for (int y = 2; y < maxY; y++) {
+            for (int y = minY; y < maxY; y++) {
                 int c = 0;
                 for (int x = nx0; x < nx1; x++) {
                     int o = y * st + x * 4;
                     if (Math.Abs(buf[o + 2] - bgR) + Math.Abs(buf[o + 1] - bgG) + Math.Abs(buf[o] - bgB) > 14) c++;
                 }
-                if (c >= 3) {
+                if (c >= 2) {
                     if (bandStart < 0) bandStart = y;
                     bandEnd = y;
                 } else if (bandStart >= 0 && (y - bandEnd) >= 2) {
                     break;
                 }
             }
-            if (bandStart < 0 || (bandEnd - bandStart) < 5 || (bandEnd - bandStart) > 26) return null;
+            if (bandStart < 0 || (bandEnd - bandStart) < 4 || (bandEnd - bandStart) > Math.Min(26, Math.Max(20, (int)(avSize * 0.62)))) return null;
+            // Reject if band touches the bottom of scan window (likely top of bubble when nickname is hidden)
+            if (bandEnd >= maxY - 1 && (bandStart - avTop) > (int)(avSize * 0.40)) return null;
 
             int sy0 = Math.Max(0, bandStart - 3);
             int sy1 = Math.Min(h - 1, bandEnd + 3);
@@ -343,17 +402,17 @@ public class WxWinCap {
                     }
                 }
             }
-            if (tightX1 <= tightX0 || maxDiff < 25) return null;
+            if (tightX1 <= tightX0 || maxDiff < 22) return null;
             int sx0 = Math.Max(nx0, tightX0 - 3);
             int sw = Math.Min(nx1 - sx0, (tightX1 - sx0) + 6);
-            if (sw < 8) return null;
+            if (sw < 4) return null;
 
-            // Adaptive contrast normalization: faint gray nickname -> crisp black ink on pure white
+            // Adaptive contrast normalization: cap denom at 180 so colorful/dark emojis never wash out gray CJK/Latin text
             Bitmap rawStrip = new Bitmap(sw, sh, PixelFormat.Format32bppArgb);
             BitmapData rbd = rawStrip.LockBits(new Rectangle(0, 0, sw, sh), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try {
                 byte[] outBuf = new byte[rbd.Stride * sh];
-                double denom = Math.Max(40.0, maxDiff * 0.85 - 12.0);
+                double denom = Math.Min(180.0, Math.Max(45.0, maxDiff * 0.72 - 12.0));
                 for (int y = 0; y < sh; y++) {
                     for (int x = 0; x < sw; x++) {
                         int sOff = (sy0 + y) * st + (sx0 + x) * 4;
@@ -500,10 +559,14 @@ function Capture-WindowBitmap([System.Windows.Automation.AutomationElement]$Win)
         if ($hwnd -eq [IntPtr]::Zero -or [WxWinCap]::IsIconic($hwnd)) { return $null }
         $wr = New-Object WxWinCap+RECT
         if ([WxWinCap]::GetWindowRect($hwnd, [ref]$wr)) {
+            $ox = $wr.Left
+            $oy = $wr.Top
             $w = $wr.Right - $wr.Left
             $h = $wr.Bottom - $wr.Top
         } else {
             $r = $Win.Current.BoundingRectangle
+            $ox = [int][math]::Round($r.X)
+            $oy = [int][math]::Round($r.Y)
             $w = [int][math]::Round($r.Width)
             $h = [int][math]::Round($r.Height)
         }
@@ -515,14 +578,14 @@ function Capture-WindowBitmap([System.Windows.Automation.AutomationElement]$Win)
         $g.ReleaseHdc($hdc)
         $g.Dispose()
         if (-not $ok) { $bmp.Dispose(); return $null }
-        return $bmp
+        return @{ bmp = $bmp; originX = $ox; originY = $oy }
     } catch {
         return $null
     }
 }
 
-function Save-BubbleCrop([System.Drawing.Bitmap]$WinBmp, $WinRect, $ListRect, $ItemRect, [string]$OutDir) {
-    if ($null -eq $WinBmp -or -not $OutDir) { return "" }
+function Save-BubbleCrop($WinCap, $ListRect, $ItemRect, [string]$OutDir) {
+    if ($null -eq $WinCap -or $null -eq $WinCap.bmp -or -not $OutDir) { return "" }
     try {
         # Ensure bubble is mostly inside visible chat list viewport (skip half-clipped scroll edges)
         $visTop = [math]::Max($ItemRect.Top, $ListRect.Top)
@@ -530,16 +593,16 @@ function Save-BubbleCrop([System.Drawing.Bitmap]$WinBmp, $WinRect, $ListRect, $I
         $visH = $visBot - $visTop
         if ($ItemRect.Height -lt 40 -or $visH -lt ($ItemRect.Height * 0.72)) { return "" }
 
-        $rx = [int][math]::Round($ItemRect.X - $WinRect.X)
-        $ry = [int][math]::Round($visTop - $WinRect.Y)
+        $rx = [int][math]::Round($ItemRect.X - $WinCap.originX)
+        $ry = [int][math]::Round($visTop - $WinCap.originY)
         $rw = [int][math]::Round($ItemRect.Width)
         $rh = [int][math]::Round($visH)
 
-        $tight = [WxWinCap]::FindTightImageRect($WinBmp, $rx, $ry, $rw, $rh)
+        $tight = [WxWinCap]::FindTightImageRect($WinCap.bmp, $rx, $ry, $rw, $rh)
         if ($tight.IsEmpty -or $tight.Width -lt 40 -or $tight.Height -lt 36) { return "" }
 
         # Save native 1:1 lossless PNG (no artificial bicubic blur; OCR upscales in-memory when needed)
-        $crop = $WinBmp.Clone($tight, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $crop = $WinCap.bmp.Clone($tight, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         $ms = New-Object System.IO.MemoryStream
         $crop.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
         $crop.Dispose()
@@ -571,72 +634,105 @@ function Recognize-NickBatch([System.Collections.ArrayList]$PendingStrips) {
         foreach ($p in $PendingStrips) { if ($p.bmp) { $p.bmp.Dispose() } }
         return $results
     }
-    $slotH = 110
-    $stripX = 82
-    $maxW = 540
-    foreach ($p in $PendingStrips) {
-        if (($stripX + $p.bmp.Width + 32) -gt $maxW) { $maxW = $stripX + $p.bmp.Width + 32 }
-    }
-    $tmp = ""
+    # Sandwich each unique uncached avatar strip between aligned CJK anchors so WinRT OCR never drops 1-2 char nicknames
+    $stripX = 128
+    $prefixText = ([string][char]0x7528 + [string][char]0x6237 + ":")
+    $suffixText = [string][char]0x8BF4
+    $anchorFont = New-Object System.Drawing.Font("Microsoft YaHei", 32, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
     try {
-        $sheet = New-Object System.Drawing.Bitmap($maxW, ($PendingStrips.Count * $slotH), [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-        $sg = [System.Drawing.Graphics]::FromImage($sheet)
-        $sg.Clear([System.Drawing.Color]::White)
-        $anchorFont = New-Object System.Drawing.Font("Microsoft YaHei", 30, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
-        $anchorText = ([string][char]0x540D + ":")
-        for ($si = 0; $si -lt $PendingStrips.Count; $si++) {
-            $sbmp = $PendingStrips[$si].bmp
-            $yTop = $si * $slotH + [int](($slotH - $sbmp.Height) / 2)
-            $sg.DrawString($anchorText, $anchorFont, [System.Drawing.Brushes]::Black, 14, ($yTop + [int](($sbmp.Height - 36) / 2)))
-            $sg.DrawImage($sbmp, $stripX, $yTop)
-            $sbmp.Dispose()
-        }
-        $anchorFont.Dispose()
-        $sg.Dispose()
+        foreach ($p in $PendingStrips) {
+            $sbmp = $p.bmp
+            if ($null -eq $sbmp) { continue }
+            $tmp = ""
+            try {
+                $cardW = $stripX + $sbmp.Width + 116
+                $cardH = [math]::Max(90, $sbmp.Height + 36)
+                $card = New-Object System.Drawing.Bitmap($cardW, $cardH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $cg = [System.Drawing.Graphics]::FromImage($card)
+                $cg.Clear([System.Drawing.Color]::White)
+                $yTop = [int](($cardH - $sbmp.Height) / 2)
+                $anchorY = $yTop + [int](($sbmp.Height - 38) / 2)
+                $cg.DrawString($prefixText, $anchorFont, [System.Drawing.Brushes]::Black, 16, $anchorY)
+                $cg.DrawImage($sbmp, $stripX, $yTop)
+                $cg.DrawString($suffixText, $anchorFont, [System.Drawing.Brushes]::Black, ($stripX + $sbmp.Width + 18), $anchorY)
+                $cg.Dispose()
 
-        $tmp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ("wxnicks_" + [guid]::NewGuid().ToString("N") + ".png"))
-        $sheet.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
-        $sheet.Dispose()
+                $tmp = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ("wxnick_" + [guid]::NewGuid().ToString("N") + ".png"))
+                $card.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
+                $card.Dispose()
 
-        $f = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tmp)) ([Windows.Storage.StorageFile])
-        $stm = Await-WinRT ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-        try {
-            $dec = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stm)) ([Windows.Graphics.Imaging.BitmapDecoder])
-            $sb = Await-WinRT ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-        } finally {
-            $stm.Dispose()
-        }
-        $ocrRes = Await-WinRT ($eng.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
-
-        $slotBuckets = @{}
-        foreach ($ln in $ocrRes.Lines) {
-            foreach ($wd in @($ln.Words)) {
-                $br = $wd.BoundingRect
-                $cx = [double]$br.X + [double]$br.Width / 2.0
-                if ($cx -lt ($stripX - 4)) { continue }
-                $cy = [double]$br.Y + [double]$br.Height / 2.0
-                $slotIdx = [int][math]::Floor($cy / $slotH)
-                if ($slotIdx -ge 0 -and $slotIdx -lt $PendingStrips.Count) {
-                    if (-not $slotBuckets.ContainsKey($slotIdx)) { $slotBuckets[$slotIdx] = New-Object System.Collections.ArrayList }
-                    [void]$slotBuckets[$slotIdx].Add(@{ x = [double]$br.X; t = [string]$wd.Text })
+                $f = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tmp)) ([Windows.Storage.StorageFile])
+                $stm = Await-WinRT ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+                try {
+                    $dec = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stm)) ([Windows.Graphics.Imaging.BitmapDecoder])
+                    $sb = Await-WinRT ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+                } finally {
+                    $stm.Dispose()
                 }
+                $ocrRes = Await-WinRT ($eng.RecognizeAsync($sb)) ([Windows.Media.Ocr.OcrResult])
+
+                $parts = New-Object System.Collections.ArrayList
+                foreach ($ln in $ocrRes.Lines) {
+                    foreach ($wd in @($ln.Words)) {
+                        $br = $wd.BoundingRect
+                        $cx = [double]$br.X + [double]$br.Width / 2.0
+                        if ($cx -ge ($stripX - 4) -and $cx -le ($stripX + $sbmp.Width + 4)) {
+                            [void]$parts.Add(@{ x = [double]$br.X; t = [string]$wd.Text })
+                        }
+                    }
+                }
+                if ($parts.Count -gt 0) {
+                    $sorted = @($parts | Sort-Object { $_.x } | ForEach-Object { $_.t })
+                    $got = [regex]::Replace(($sorted -join ' ').Trim(), '(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '')
+                    $got = [regex]::Replace($got, '(?<=\d)\s+(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])\s+(?=\d)', '')
+                    $got = $got.Trim(' ', ':', [char]0xFF1A)
+                    if ($got.Length -ge 1) {
+                        $results[$p.ah] = $got
+                    }
+                } else {
+                    # Fallback for short Latin/numeric/mixed nicknames missed by CJK-anchored pass: standalone padded strip
+                    $tmp2 = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ("wxnick2_" + [guid]::NewGuid().ToString("N") + ".png"))
+                    try {
+                        $pad = 44
+                        $solo = New-Object System.Drawing.Bitmap(($sbmp.Width + $pad * 2), ($sbmp.Height + $pad * 2), [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                        $sg = [System.Drawing.Graphics]::FromImage($solo)
+                        $sg.Clear([System.Drawing.Color]::White)
+                        $sg.DrawImage($sbmp, $pad, $pad)
+                        $sg.Dispose()
+                        $solo.Save($tmp2, [System.Drawing.Imaging.ImageFormat]::Png)
+                        $solo.Dispose()
+
+                        $f2 = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($tmp2)) ([Windows.Storage.StorageFile])
+                        $stm2 = Await-WinRT ($f2.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+                        try {
+                            $dec2 = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stm2)) ([Windows.Graphics.Imaging.BitmapDecoder])
+                            $sb2 = Await-WinRT ($dec2.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+                        } finally {
+                            $stm2.Dispose()
+                        }
+                        foreach ($tryEng in @($script:NickOcrEnEngine, $eng)) {
+                            if ($null -eq $tryEng) { continue }
+                            $res2 = Await-WinRT ($tryEng.RecognizeAsync($sb2)) ([Windows.Media.Ocr.OcrResult])
+                            $txt2 = ([string]$res2.Text).Trim()
+                            $txt2 = [regex]::Replace($txt2, '(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '')
+                            if ($txt2.Length -ge 1) {
+                                $results[$p.ah] = $txt2
+                                break
+                            }
+                        }
+                    } catch {
+                    } finally {
+                        if ($tmp2 -and (Test-Path $tmp2)) { Remove-Item $tmp2 -Force -ErrorAction SilentlyContinue }
+                    }
+                }
+            } catch {
+            } finally {
+                try { $sbmp.Dispose() } catch {}
+                if ($tmp -and (Test-Path $tmp)) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
             }
         }
-        for ($si = 0; $si -lt $PendingStrips.Count; $si++) {
-            if ($slotBuckets.ContainsKey($si)) {
-                $sorted = @($slotBuckets[$si] | Sort-Object { $_.x } | ForEach-Object { $_.t })
-                $got = [regex]::Replace(($sorted -join ' ').Trim(), '(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '')
-                $got = [regex]::Replace($got, '(?<=\d)\s+(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])\s+(?=\d)', '')
-                $got = $got.Trim(' ', ':', [char]0xFF1A)
-                if ($got.Length -ge 1) {
-                    $results[$PendingStrips[$si].ah] = $got
-                }
-            }
-        }
-    } catch {
-        foreach ($p in $PendingStrips) { try { if ($p.bmp) { $p.bmp.Dispose() } } catch {} }
     } finally {
-        if ($tmp -and (Test-Path $tmp)) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+        $anchorFont.Dispose()
     }
     return $results
 }
@@ -673,11 +769,10 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
         $child = $Walker.GetNextSibling($child)
     }
 
-    $winBmp = $null
-    $winRect = $Win.Current.BoundingRectangle
+    $winCap = $null
     $listRect = $list.Current.BoundingRectangle
     if ($OutMediaDir -and $rawNodes.Count -gt 0) {
-        $winBmp = Capture-WindowBitmap $Win
+        $winCap = Capture-WindowBitmap $Win
     }
 
     $items = New-Object System.Collections.ArrayList
@@ -689,17 +784,17 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
             $imgFile = ""
             $sender = ""
             $ah = ""
-            if ($null -ne $winBmp -and $n.kind -ne "time" -and $n.kind -ne "system") {
+            if ($null -ne $winCap -and $null -ne $winCap.bmp -and $n.kind -ne "time" -and $n.kind -ne "system") {
                 $r = $n.rect
-                if ($r.Top -ge ($listRect.Top - 4) -and $r.Bottom -le ($listRect.Bottom + 4)) {
+                # Require top of row (where avatar + nickname live!) to be visible inside chat_message_list
+                if ($r.Top -ge ($listRect.Top - 2) -and ($r.Top + 44) -le ($listRect.Bottom + 2)) {
                     $side = ""
                     $ahOut = ""
-                    $rx = [int][math]::Round($r.X - $winRect.X)
-                    $ry = [int][math]::Round($r.Y - $winRect.Y)
+                    $rx = [int][math]::Round($r.X - $winCap.originX)
+                    $ry = [int][math]::Round($r.Y - $winCap.originY)
                     $rw = [int][math]::Round($r.Width)
-                    $rh = [int][math]::Round($r.Height)
-                    # Pass 1: fast side & avatar_hash detection; extract strip only if avatar_hash not cached yet
-                    $probeStrip = [WxWinCap]::ExtractNickInfo($winBmp, $rx, $ry, $rw, $rh, $false, [ref]$side, [ref]$ahOut)
+                    $rh = [int][math]::Round([math]::Min($r.Height, $listRect.Bottom - $r.Top))
+                    $null = [WxWinCap]::ExtractNickInfo($winCap.bmp, $rx, $ry, $rw, $rh, $false, [ref]$side, [ref]$ahOut)
                     $ah = $ahOut
                     if ($side -eq "self") {
                         $sender = $selfLabel
@@ -708,7 +803,7 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
                             $sender = [string]$script:AvatarNickCache[$ah]
                         } elseif (-not $seenPendingAh.ContainsKey($ah)) {
                             $side2 = ""; $ah2 = ""
-                            $stBmp = [WxWinCap]::ExtractNickInfo($winBmp, $rx, $ry, $rw, $rh, $true, [ref]$side2, [ref]$ah2)
+                            $stBmp = [WxWinCap]::ExtractNickInfo($winCap.bmp, $rx, $ry, $rw, $rh, $true, [ref]$side2, [ref]$ah2)
                             if ($null -ne $stBmp) {
                                 $seenPendingAh[$ah] = $true
                                 [void]$pendingNicks.Add(@{ ah = $ah; bmp = $stBmp })
@@ -717,7 +812,7 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
                     }
                 }
                 if ($n.kind -eq "image") {
-                    $imgFile = Save-BubbleCrop $winBmp $winRect $listRect $n.rect $OutMediaDir
+                    $imgFile = Save-BubbleCrop $winCap $listRect $n.rect $OutMediaDir
                 }
             }
             [void]$items.Add([ordered]@{
@@ -744,7 +839,7 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
             }
         }
     } finally {
-        if ($null -ne $winBmp) { $winBmp.Dispose() }
+        if ($null -ne $winCap -and $null -ne $winCap.bmp) { $winCap.bmp.Dispose() }
     }
 
     return ,$items.ToArray()
@@ -785,23 +880,28 @@ function Collect-WeChatContext() {
         )
         $wins = $Root.FindAll([System.Windows.Automation.TreeScope]::Children, $pCond)
         foreach ($w in $wins) {
-            $cls = [string]$w.Current.ClassName
-            $h = [IntPtr]$w.Current.NativeWindowHandle
-            $isMinWin = ($h -ne [IntPtr]::Zero -and [WxWinCap]::IsIconic($h))
-            $rect = $w.Current.BoundingRectangle
-            $wPx = if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width)) { 0 } else { $rect.Width }
-            if (-not $isMinWin -and $wPx -lt 100) { continue }
-            if ($cls -eq "mmui::MainWindow") {
-                $mainWin = $w
-            } else {
-                $info = Get-WindowChatTitle $w
-                $hasChatList = ($null -ne $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $CondChatList))
-                if ($hasChatList) {
-                    [void]$otherWins.Add(@{ win = $w; info = $info; winName = [string]$w.Current.Name; hwnd = [int64]$h; pid = [int]$p.Id })
-                    if ($info.title) {
-                        [void]$openChats.Add([ordered]@{ name = $info.title; count = $info.count; source = "independent_window"; hwnd = [int64]$h; pid = [int]$p.Id })
+            try {
+                $cls = [string]$w.Current.ClassName
+                $rawH = $w.Current.NativeWindowHandle
+                $h = if ($null -ne $rawH -and [int64]$rawH -ne 0) { [IntPtr][int64]$rawH } else { [IntPtr]::Zero }
+                $isMinWin = ($h -ne [IntPtr]::Zero -and [WxWinCap]::IsIconic($h))
+                $rect = $w.Current.BoundingRectangle
+                $wPx = if ([double]::IsInfinity($rect.Width) -or [double]::IsNaN($rect.Width)) { 0 } else { $rect.Width }
+                if (-not $isMinWin -and $wPx -lt 100) { continue }
+                if ($cls -eq "mmui::MainWindow") {
+                    $mainWin = $w
+                } else {
+                    $info = Get-WindowChatTitle $w
+                    $hasChatList = ($null -ne $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $CondChatList))
+                    if ($hasChatList) {
+                        [void]$otherWins.Add(@{ win = $w; info = $info; winName = [string]$w.Current.Name; hwnd = [int64]$h; pid = [int]$p.Id })
+                        if ($info.title) {
+                            [void]$openChats.Add([ordered]@{ name = $info.title; count = $info.count; source = "independent_window"; hwnd = [int64]$h; pid = [int]$p.Id })
+                        }
                     }
                 }
+            } catch {
+                continue
             }
         }
     }
@@ -995,10 +1095,19 @@ function Prepend-FrameChrono([System.Collections.ArrayList]$Stitched, $OlderFram
             $a = $OlderFrame[$oCount - $k + $j]
             $b = $Stitched[$j]
             if ($a.kind -ne $b.kind -or $a.text -ne $b.text) { $match = $false; break }
+            if ($a.avatar_hash -and $b.avatar_hash -and $a.avatar_hash -ne $b.avatar_hash) { $match = $false; break }
         }
         if ($match) { $bestK = $k; break }
     }
     if ($bestK -gt 0) {
+        # Merge metadata (sender, avatar_hash, image_file) across overlapping copies so clipped edge rows inherit full metadata
+        for ($j = 0; $j -lt $bestK; $j++) {
+            $a = $OlderFrame[$oCount - $bestK + $j]
+            $b = $Stitched[$j]
+            if (-not $b["sender"] -and $a["sender"]) { $b["sender"] = $a["sender"] }
+            if (-not $b["avatar_hash"] -and $a["avatar_hash"]) { $b["avatar_hash"] = $a["avatar_hash"] }
+            if (-not $b["image_file"] -and $a["image_file"]) { $b["image_file"] = $a["image_file"] }
+        }
         $prefixCount = $oCount - $bestK
         for ($i = $prefixCount - 1; $i -ge 0; $i--) {
             $Stitched.Insert(0, $OlderFrame[$i])
@@ -1007,14 +1116,24 @@ function Prepend-FrameChrono([System.Collections.ArrayList]$Stitched, $OlderFram
     }
     # Fallback: locate last overlapping anchor inside top 25 items of Stitched
     $headLimit = [math]::Min(25, $Stitched.Count)
-    $headKeys = @{}
+    $headMap = @{}
     for ($h = 0; $h -lt $headLimit; $h++) {
-        $headKeys["$($Stitched[$h].kind)|$($Stitched[$h].text)"] = $true
+        $hk = "$($Stitched[$h].kind)|$($Stitched[$h].text)"
+        if (-not $headMap.ContainsKey($hk)) { $headMap[$hk] = $h }
     }
     $toInsert = New-Object System.Collections.ArrayList
     foreach ($m in $OlderFrame) {
         $kStr = "$($m.kind)|$($m.text)"
-        if ($headKeys.ContainsKey($kStr)) { break }
+        if ($headMap.ContainsKey($kStr)) {
+            $b = $Stitched[$headMap[$kStr]]
+            $sameAv = (-not $m.avatar_hash -or -not $b.avatar_hash -or $m.avatar_hash -eq $b.avatar_hash)
+            if ($sameAv) {
+                if (-not $b["sender"] -and $m["sender"]) { $b["sender"] = $m["sender"] }
+                if (-not $b["avatar_hash"] -and $m["avatar_hash"]) { $b["avatar_hash"] = $m["avatar_hash"] }
+                if (-not $b["image_file"] -and $m["image_file"]) { $b["image_file"] = $m["image_file"] }
+                break
+            }
+        }
         [void]$toInsert.Add($m)
     }
     for ($i = $toInsert.Count - 1; $i -ge 0; $i--) {
@@ -1076,7 +1195,7 @@ if ($BackfillGroupB64) {
     $cx = [int][math]::Round($lr.Left + $lr.Width / 2.0)
     $cy = [int][math]::Round($lr.Top + $lr.Height / 2.0)
     $lp = [WxWinCap]::MakeScreenLParam($cx, $cy)
-    $wpUp = [WxWinCap]::MakeWheelWParam(420)
+    $wpUp = [WxWinCap]::MakeWheelWParam(480)
     $wpDown = [WxWinCap]::MakeWheelWParam(-600)
 
     $today = (Get-Date).Date
@@ -1089,9 +1208,9 @@ if ($BackfillGroupB64) {
         $BackfillMaxSteps
     } else {
         switch ($BackfillRange) {
-            "3days" { 48 }
-            "week"  { 72 }
-            default { 28 }
+            "3days" { 65 }
+            "week"  { 95 }
+            default { 45 }
         }
     }
 
@@ -1105,11 +1224,11 @@ if ($BackfillGroupB64) {
     $stepsDone = 0
 
     while (-not $reachedCutoff -and $stepsDone -lt $maxSteps) {
-        for ($w = 0; $w -lt 3; $w++) {
+        for ($w = 0; $w -lt 5; $w++) {
             [void][WxWinCap]::PostMessage($hwnd, [WxWinCap]::WM_MOUSEWHEEL, $wpUp, $lp)
-            Start-Sleep -Milliseconds 35
+            Start-Sleep -Milliseconds 30
         }
-        Start-Sleep -Milliseconds 220
+        Start-Sleep -Milliseconds 200
         $stepsDone++
 
         $frame = Read-MessageList $targetWin $MediaDir
@@ -1137,8 +1256,15 @@ if ($BackfillGroupB64) {
         }
     }
 
+    # Propagate any avatar nicknames discovered in later/earlier frames across the entire stitched history
+    foreach ($it in $stitched) {
+        if (-not $it["sender"] -and $it["avatar_hash"] -and $script:AvatarNickCache.ContainsKey($it["avatar_hash"])) {
+            $it["sender"] = [string]$script:AvatarNickCache[$it["avatar_hash"]]
+        }
+    }
+
     # Return scroll position cleanly to the newest messages at bottom
-    $downBursts = [math]::Max(4, ($stepsDone * 3) + 6)
+    $downBursts = [math]::Max(6, ($stepsDone * 5) + 8)
     for ($d = 0; $d -lt $downBursts; $d++) {
         [void][WxWinCap]::PostMessage($hwnd, [WxWinCap]::WM_MOUSEWHEEL, $wpDown, $lp)
         if (($d % 6) -eq 5) { Start-Sleep -Milliseconds 25 }

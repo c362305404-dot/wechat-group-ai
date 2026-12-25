@@ -486,11 +486,18 @@ def format_chat_transcript_with_images(
                 continue
 
     lines = []
+    anon_avatar_labels: dict[str, str] = {}
     for idx, m in enumerate(messages):
         d = str(m.get("captured_at", ""))[:10]
         t = (m.get("chat_time") or "").strip()
         ts_str = f"{d} {t}".strip() if t and not any(x in t for x in ("昨天", "前天", "年", "月", "星期", "周")) else (t or d)
         sender = (m.get("sender") or "").strip()
+        if not sender:
+            ah = (m.get("avatar_hash") or "").strip()
+            if ah:
+                if ah not in anon_avatar_labels:
+                    anon_avatar_labels[ah] = f"群成员#{len(anon_avatar_labels) + 1}"
+                sender = anon_avatar_labels[ah]
         kind = m.get("kind", "text")
         body = (m.get("text") or "").strip()
         if kind != "text" and not body.startswith("["):

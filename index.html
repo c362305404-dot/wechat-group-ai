@@ -1525,7 +1525,10 @@
           <label class="ios-switch"><input type="checkbox" id="optOcr" /><span class="ios-slider"></span></label>
         </div>
         <div class="modal-foot">
-          <button class="btn" id="restoreAllCloakBtn">恢复全部隐藏小窗</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" id="restoreAllCloakBtn">恢复全部隐藏小窗</button>
+            <button class="btn" id="openLogsBtn">打开日志</button>
+          </div>
           <div class="modal-foot-right">
             <button class="btn" id="closeSettingsBtn2">取消</button>
             <button class="btn primary" id="saveGeneralBtn">保存设置</button>
@@ -1610,6 +1613,18 @@
     </div>
   </div>
 
+  <!-- Single-Instance Guard Overlay (prevents duplicate manual browser tabs) -->
+  <div class="modal-mask" id="dupInstanceMask" style="z-index:999">
+    <div class="modal" style="width:min(400px,92vw);text-align:center">
+      <h2 style="margin-bottom:8px">微信群 AI 助手已在运行</h2>
+      <p style="font-size:13px;color:var(--text-2);margin:0 0 18px">同一时间仅保持一个主窗口，避免状态与操作冲突。</p>
+      <div style="display:flex;gap:10px;justify-content:center">
+        <button class="btn primary" id="dupFocusBtn">切换到已打开窗口</button>
+        <button class="btn" id="dupTakeoverBtn">改在此窗口使用</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Key Guide Mini Modal -->
   <div class="modal-mask" id="keyGuideModal">
     <div class="modal" style="width:min(440px,92vw)">
@@ -1626,6 +1641,31 @@
   </div>
 
   <script>
+    const INSTANCE_TAB_ID = "tab_" + Math.random().toString(36).slice(2, 10);
+    const instanceChan = ("BroadcastChannel" in window) ? new BroadcastChannel("wechat_group_ai_instance_v1") : null;
+    let isPrimaryInstance = true;
+    let knownBootId = "";
+
+    function setInstanceActive(active) {
+      isPrimaryInstance = active;
+      document.getElementById("dupInstanceMask").classList.toggle("open", !active);
+    }
+
+    if (instanceChan) {
+      instanceChan.onmessage = e => {
+        const msg = e.data || {};
+        if (!msg.id || msg.id === INSTANCE_TAB_ID) return;
+        if (msg.type === "HELLO" && isPrimaryInstance) {
+          instanceChan.postMessage({ type: "ALIVE", id: INSTANCE_TAB_ID });
+        } else if (msg.type === "ALIVE") {
+          setInstanceActive(false);
+        } else if (msg.type === "TAKEOVER") {
+          setInstanceActive(false);
+        }
+      };
+      instanceChan.postMessage({ type: "HELLO", id: INSTANCE_TAB_ID });
+    }
+
     let appState = null;
     let activeGroupId = localStorage.getItem("wx_ai_active_gid") || "";
     let activeView = "chat";
@@ -2139,11 +2179,19 @@
 
     /* Main State Sync */
     async function fetchState(force = false) {
+      if (!isPrimaryInstance) return;
       try {
         const qs = activeGroupId ? `?group_id=${encodeURIComponent(activeGroupId)}` : "";
         const res = await fetch(`/api/state${qs}`, { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
+        if (data.app && data.app.boot_id) {
+          if (knownBootId && knownBootId !== data.app.boot_id) {
+            location.reload();
+            return;
+          }
+          knownBootId = data.app.boot_id;
+        }
         appState = data;
         if (data.active_group_id && data.active_group_id !== activeGroupId) {
           activeGroupId = data.active_group_id;
@@ -3426,6 +3474,11 @@
     document.getElementById("restoreAllCloakBtn").addEventListener("click", async () => {
       await dockGroupWindow("restore_all", "", "");
     });
+    document.getElementById("openLogsBtn").addEventListener("click", async () => {
+      const res = await fetch("/api/logs/open_dir", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const out = await res.json();
+      showToast(out.ok ? "已在文件夹中定位运行日志" : (out.error || "打开日志目录失败"), !out.ok);
+    });
     document.getElementById("saveGeneralBtn").addEventListener("click", async () => {
       const res = await fetch("/api/settings/save", {
         method: "POST",
@@ -3502,6 +3555,16 @@
 
     document.getElementById("closeKeyGuideBtn").addEventListener("click", () => document.getElementById("keyGuideModal").classList.remove("open"));
     document.getElementById("keyGuideModal").addEventListener("click", e => { if (e.target.id === "keyGuideModal") e.target.classList.remove("open"); });
+
+    document.getElementById("dupFocusBtn").addEventListener("click", async () => {
+      await fetch("/api/app/activate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus_only: true }) }).catch(() => {});
+      window.close();
+    });
+    document.getElementById("dupTakeoverBtn").addEventListener("click", async () => {
+      if (instanceChan) instanceChan.postMessage({ type: "TAKEOVER", id: INSTANCE_TAB_ID });
+      setInstanceActive(true);
+      await fetchState(true);
+    });
 
     document.getElementById("shutdownBtn").addEventListener("click", async () => {
       await fetch("/api/shutdown", { method: "POST" }).catch(() => {});

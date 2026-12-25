@@ -4,6 +4,24 @@ All notable changes to **WeChat Group AI (微信群 AI 助手)** are documented 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-25
+
+### Added
+- **3-Layer Single-Instance Protection**:
+  - **OS-Level Named Kernel Mutex** (`Local\WeChatGroupAI_SingleInstance_v1` in `window_cloak.py` & `server.py`) prevents rapid double-click backend races.
+  - **Native Single-Window Activation**: Re-launching the desktop shortcut restores and focuses the existing app window (`EnumWindows` + exact `--app` title match without interfering with regular browser tabs) instead of spawning duplicate windows; adds `boot_id` so the existing window reloads cleanly in place after restarts/upgrades.
+  - **Browser Multi-Tab Conflict Guard**: Frontend `BroadcastChannel` detects manually opened duplicate `127.0.0.1:8765` tabs, pauses duplicate polling immediately, and provides one-click **「切换到已打开窗口」** / **「改在此窗口使用」**.
+- **Privacy-Safe Rotating Diagnostic Logger (`app_logger.py`)**: Writes UTF-8 rotating logs (`3 MB × 5` backups) to `%LOCALAPPDATA%\WeChatGroupAI\logs\app.log` recording reader/nickname hit rates, backfill timings, stealth cloak actions, PowerShell diagnostics, and LLM/Agent metrics without logging raw API keys or private chat contents. Exposed via `GET /api/logs`, `POST /api/logs/open_dir`, and a 1-click **「打开日志」** button in `设置 → 通用与后台`.
+
+### Fixed
+- **Group Member Nickname Recognition Overhaul (17.6% → 85%+ real nicknames, 100% distinct speaker identity)**:
+  - Fixed Windows 11 8px DWM invisible border offset by aligning `Capture-WindowBitmap` to `GetWindowRect` origin instead of UIA `BoundingRectangle` (improves both nickname strip extraction and HD image cropping).
+  - Replaced backward avatar-edge scanning (which accidentally hit white message bubbles on short nicknames) with forward pure-background gutter scanning (`avLeft..avRight`) + automatic `v1 → v2` avatar hash migration.
+  - Replaced sparse tall-sheet OCR with per-avatar CJK-sandwiched card OCR (`用户: ... 说`), capped contrast normalization denominator so emojis in nicknames never wash out gray text, and added standalone / `en-US` fallback.
+  - Upgraded timeline alignment & backfill merging to **1-to-1 positional metadata sync** (so identical-text group-buying messages like 5 neighbors posting `"玉露香梨5斤"` never overwrite each other) + authoritative range reconciliation when `补录历史` reaches the date cutoff (healing legacy out-of-order duplicates while preserving older days).
+  - Added consistent per-avatar fallback labels (`群成员#1 / #2…`) in LLM prompts for pure-emoji/pure-symbol nicknames until calibrated by `session_preview`.
+  - Guarded `Collect-WeChatContext` against transient WeChat popup windows returning null `NativeWindowHandle`.
+
 ## [2.2.0] - 2026-12-25
 
 ### Added

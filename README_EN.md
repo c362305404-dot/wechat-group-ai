@@ -60,7 +60,8 @@ Busy WeChat groups (neighborhood secondhand markets, parent-teacher announcement
 - **True Stealth Window Cloaking & 1-Click Summon (New in v2.1)**: Reads WeChat 4.x (`Weixin.exe`) solely via Windows UI Automation. Double-click any group in WeChat to pop it out, and the app automatically cloaks it completely off-screen and out of the Windows Taskbar / `Alt+Tab` while keeping UIA & offline OCR live 24/7. Click **Summon Window** inside the app anytime to chat — once you switch back to another app, it automatically re-cloaks, and exiting the app cleanly restores every window.
 - **Multi-Step Deep Thinking Agent**: Toggle between **Fast Q&A** and **Deep Thinking Agent**. The ReAct engine autonomously invokes 5 local tools (`query_messages`, `read_media_detail`, `read_ledger`, `upsert_ledger`, `export_csv`) with a transparent live reasoning trace.
 - **Scheduled Collectors & Persistent Ledgers**: Built-in templates for secondhand item tracking (`For Sale / Price Drop / Sold`), daily school notices, and supplier quote aggregation. Runs on human-readable schedules (daily, weekly, interval) with Windows native toast notifications and one-click UTF-8 BOM Excel `.csv` export.
-- **Silent Background History Backfill (New in v2.2)**: Automatically backfills today's earlier messages when a newly added group window connects (even while cloaked off-screen) using background `WM_MOUSEWHEEL` messages with zero focus stealing, plus 1-click **Backfill History** (`Today / 3 Days / 7 Days`) and bidirectional chronological deduplication.
+- **Silent Background History Backfill & Accurate Nickname Recognition (Upgraded in v2.3)**: Automatically backfills today's earlier messages when a newly added group window connects (even while cloaked off-screen) via background `WM_MOUSEWHEEL`, with authoritative date-range reconciliation and DWM-corrected avatar/nickname recognition (including 1-to-1 positional matching for identical-text group-buying messages).
+- **Single-Instance Desktop Guard & Rotating Diagnostics (New in v2.3)**: Combines an OS kernel mutex, native Win32 window activation (re-launching focuses the existing window instead of opening duplicates), frontend `BroadcastChannel` tab conflict guard, and a privacy-safe rotating logger (`%LOCALAPPDATA%\WeChatGroupAI\logs\app.log`, accessible in 1 click from Settings).
 - **Automatic File & Image Understanding**: Automatically extracts text from downloaded WeChat PDF, DOCX, XLSX, PPTX, TXT, and CSV files, performs offline Windows OCR on visible chat images, and supports `Ctrl+V` screenshot pasting / file uploads in the composer.
 - **BYOK Multi-Provider Setup**: Clean 6-provider picker supporting **DeepSeek**, **Zhipu GLM (free tier available)**, **Qwen (Alibaba Cloud)**, **Moonshot Kimi**, **Doubao (Volcano Ark)**, plus **Custom OpenAI-Compatible & Native Google Gemini** endpoints.
 
@@ -83,7 +84,7 @@ Busy WeChat groups (neighborhood secondhand markets, parent-teacher announcement
 
 ### Option 1: Standalone Windows Installer (Recommended)
 - **Requirements**: Windows 10/11 + Windows WeChat **4.0+** (`Weixin.exe`).
-- Download `WeChatGroupAI-Setup-v2.2.0.exe` from [**GitHub Releases**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) (~14 MB, no Python or admin rights required).
+- Download `WeChatGroupAI-Setup-v2.3.0.exe` from [**GitHub Releases**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) (~14 MB, no Python or admin rights required).
 - Launch **WeChat Group AI**, pick your target group(s), paste your own LLM API key, and start querying.
 
 ### Option 2: Run from Source

@@ -19,13 +19,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import agent_engine
+import app_logger
 import file_parser
 import llm_client
 import scheduler
 import window_cloak
 
 APP_NAME = "WeChatGroupAI"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 # Bundle directory (supports both source run and PyInstaller frozen exe)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -48,6 +49,7 @@ MEDIA_DIR = DATA_ROOT / "media"
 UPLOADS_DIR = DATA_ROOT / "uploads"
 EXPORTS_DIR = DATA_ROOT / "exports"
 EDGE_PROFILE_DIR = DATA_ROOT / "app_window_profile"
+LOG = app_logger.init_logger(DATA_ROOT)
 
 OCR_CACHE: dict[str, str] = {}
 OCR_PENDING: set[str] = set()
@@ -59,6 +61,12 @@ AUTO_BACKFILLED: set[str] = set()
 STATE_LOCK = threading.RLock()
 SERVER_REF: ThreadingHTTPServer | None = None
 STOP_EVENT = threading.Event()
+BOOT_ID = uuid.uuid4().hex[:8]
+APP_WIN_TITLE = "微信群 AI 助手"
+APP_WIN_LOCK = threading.Lock()
+APP_WINDOW_HWND = 0
+_LAST_WIN_LAUNCH_AT = 0.0
+_SINGLE_MUTEX_HANDLE = 0
 
 CN_NUM_MAP = {
     "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
@@ -248,19 +256,39 @@ class GroupStore:
         self.member_count = ""
         self.last_poll_at = ""
         self.last_frame_keys: list[tuple[str, str]] = []
+        self._last_zero_nick_sig: tuple[int, int] | None = None
+        self._need_v2_avatar_reset = False
         self.avatar_map: dict[str, dict] = self._load_avatars()
         self.messages: list[dict] = self._load_messages()
+        dirty_init = False
+        if self._need_v2_avatar_reset:
+            for m in self.messages:
+                if m.pop("avatar_hash", None):
+                    dirty_init = True
+            self._save_avatars()
+            LOG.info("migrated avatar_hash to v2 group_id=%s msgs=%d", self.group_id, len(self.messages))
+        if self._propagate_avatar_names():
+            dirty_init = True
+        if dirty_init:
+            self._rewrite_messages()
 
     def _load_avatars(self) -> dict[str, dict]:
         if not self.avatars_file.exists():
-            return {}
+            return {"_v": 2}
         try:
             data = json.loads(self.avatars_file.read_text(encoding="utf-8-sig"))
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return {"_v": 2}
+            # Migrate stale v1 (pre-DWM-fix) avatar hashes so old cached messages upgrade cleanly without duplicates
+            if data.get("_v") != 2:
+                self._need_v2_avatar_reset = True
+                return {"_v": 2}
+            return data
         except (OSError, json.JSONDecodeError):
-            return {}
+            return {"_v": 2}
 
     def _save_avatars(self) -> None:
+        self.avatar_map["_v"] = 2
         tmp = self.avatars_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.avatar_map, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.avatars_file)
@@ -268,7 +296,7 @@ class GroupStore:
     def _resolve_sender(self, raw_sender: str, avatar_hash: str) -> str:
         s = (raw_sender or "").strip()
         ah = (avatar_hash or "").strip()
-        if ah and ah in self.avatar_map:
+        if ah and ah in self.avatar_map and isinstance(self.avatar_map[ah], dict):
             cached = self.avatar_map[ah]
             if cached.get("exact") and cached.get("name"):
                 return str(cached["name"])
@@ -285,7 +313,7 @@ class GroupStore:
         if not ah or not nm or nm == "我":
             return False
         cur = self.avatar_map.get(ah)
-        if not cur or cur.get("name") != nm or not cur.get("exact"):
+        if not isinstance(cur, dict) or cur.get("name") != nm or not cur.get("exact"):
             self.avatar_map[ah] = {"name": nm, "exact": True}
             self._save_avatars()
         changed = False
@@ -369,74 +397,154 @@ class GroupStore:
         self.save_ledgers(ledgers)
 
     @staticmethod
-    def _longest_overlap(prev: list, curr: list) -> int:
+    def _msgs_match(a: dict, b: dict, check_avatar: bool = False) -> bool:
+        if a.get("kind") != b.get("kind") or a.get("text") != b.get("text"):
+            return False
+        if check_avatar:
+            ah_a = (a.get("avatar_hash") or "").strip()
+            ah_b = (b.get("avatar_hash") or "").strip()
+            if ah_a and ah_b and ah_a != ah_b:
+                return False
+        return True
+
+    @staticmethod
+    def _is_homogeneous(seq: list[dict]) -> bool:
+        return len({(m.get("kind"), m.get("text")) for m in seq}) <= 1
+
+    def _sync_item_meta(self, dst: dict, src: dict) -> bool:
+        changed = False
+        src_ah = (src.get("avatar_hash") or "").strip()
+        if src_ah and (not dst.get("avatar_hash") or (not dst.get("sender") and src.get("sender"))):
+            if dst.get("avatar_hash") != src_ah:
+                dst["avatar_hash"] = src_ah
+                changed = True
+        eff_ah = (dst.get("avatar_hash") or src_ah).strip()
+        src_sender = self._resolve_sender(src.get("sender") or "", eff_ah)
+        cached = self.avatar_map.get(eff_ah)
+        is_exact = bool(isinstance(cached, dict) and cached.get("exact"))
+        if src_sender and (not dst.get("sender") or (is_exact and dst.get("sender") != src_sender)):
+            dst["sender"] = src_sender
+            changed = True
+        if not dst.get("chat_time") and src.get("chat_time"):
+            dst["chat_time"] = src["chat_time"]
+            changed = True
+        if src.get("image_file") and dst.get("kind") == "image" and not dst.get("image_file"):
+            dst["image_file"] = src["image_file"]
+            changed = True
+        return changed
+
+    def _propagate_avatar_names(self) -> bool:
+        changed = False
+        for m in self.messages:
+            ah = (m.get("avatar_hash") or "").strip()
+            if not ah or ah not in self.avatar_map or not isinstance(self.avatar_map[ah], dict):
+                continue
+            info = self.avatar_map[ah]
+            nm = str(info.get("name") or "").strip()
+            if not nm:
+                continue
+            if not m.get("sender") or (info.get("exact") and m.get("sender") != nm):
+                m["sender"] = nm
+                changed = True
+        return changed
+
+    @classmethod
+    def _longest_overlap_msgs(cls, prev: list[dict], curr: list[dict]) -> int:
         max_k = min(len(prev), len(curr))
+        strict_av = cls._is_homogeneous(curr)
         for k in range(max_k, 0, -1):
-            if prev[-k:] == curr[:k]:
+            if all(cls._msgs_match(prev[len(prev) - k + j], curr[j], check_avatar=strict_av) for j in range(k)):
                 return k
         return 0
 
-    @staticmethod
-    def _contains_subseq(haystack: list, needle: list) -> bool:
+    @classmethod
+    def _find_subseq_msgs(cls, haystack: list[dict], needle: list[dict]) -> int:
         n, m = len(haystack), len(needle)
         if m == 0 or m > n:
-            return False
-        first = needle[0]
-        for i in range(n - m + 1):
-            if haystack[i] == first and haystack[i : i + m] == needle:
-                return True
-        return False
+            return -1
+        strict_av = cls._is_homogeneous(needle)
+        for i in range(n - m, -1, -1):
+            if cls._msgs_match(haystack[i], needle[0], check_avatar=strict_av) and all(
+                cls._msgs_match(haystack[i + j], needle[j], check_avatar=strict_av) for j in range(1, m)
+            ):
+                return i
+        return -1
 
-    def _align_and_merge(self, frame_items: list[dict]) -> list[dict]:
-        """Bidirectional timeline merge: appends new messages at bottom AND prepends older history when scrolling up."""
+    def _align_and_merge(self, frame_items: list[dict]) -> tuple[list[dict], bool]:
+        """Bidirectional avatar-aware timeline merge with exact positional metadata sync."""
         keys = [(m["kind"], m["text"]) for m in frame_items]
         if not keys:
-            return []
-        if keys == self.last_frame_keys:
-            return []
+            return [], False
 
         if not self.messages:
             self.last_frame_keys = keys
             self._append_messages(frame_items)
-            return frame_items
+            return frame_items, False
 
-        # 1. Forward overlap (normal live stream at bottom)
-        tail_slice = self.messages[-min(len(self.messages), max(len(keys) * 2, 40)) :]
-        tail_keys = [(m["kind"], m["text"]) for m in tail_slice]
-        fwd_ov = self._longest_overlap(tail_keys, keys)
+        # 1. Already contained in cached history (including identical frame with newly OCR'd nicknames/images)
+        win_start = max(0, len(self.messages) - 400)
+        sub_pos = self._find_subseq_msgs(self.messages[win_start:], frame_items)
+        if sub_pos >= 0:
+            self.last_frame_keys = keys
+            meta_changed = False
+            base = win_start + sub_pos
+            for j, fi in enumerate(frame_items):
+                if self._sync_item_meta(self.messages[base + j], fi):
+                    meta_changed = True
+            return [], meta_changed
+
+        # 2. Forward overlap (normal live stream at bottom)
+        tail_len = min(len(self.messages), max(len(frame_items) * 2, 40))
+        tail_start = len(self.messages) - tail_len
+        fwd_ov = self._longest_overlap_msgs(self.messages[tail_start:], frame_items)
         if fwd_ov > 0:
             self.last_frame_keys = keys
+            meta_changed = False
+            ov_start = len(self.messages) - fwd_ov
+            for j in range(fwd_ov):
+                if self._sync_item_meta(self.messages[ov_start + j], frame_items[j]):
+                    meta_changed = True
             added = frame_items[fwd_ov:]
-            self._append_messages(added)
-            return added
-
-        # 2. Already fully contained in cached history (user scrolled up to re-read)
-        all_keys = [(m["kind"], m["text"]) for m in self.messages[-400:]]
-        if self._contains_subseq(all_keys, keys):
-            self.last_frame_keys = keys
-            return []
+            if added:
+                if meta_changed:
+                    self.messages = (self.messages + added)[-5000:]
+                    self._rewrite_messages()
+                    meta_changed = False
+                else:
+                    self._append_messages(added)
+            return added, meta_changed
 
         # 3. Backward overlap (user scrolled UP past oldest cached message -> prepend chronologically!)
-        head_slice = self.messages[: min(len(self.messages), max(len(keys) * 2, 40))]
-        head_keys = [(m["kind"], m["text"]) for m in head_slice]
-        back_ov = self._longest_overlap(keys, head_keys)
+        head_len = min(len(self.messages), max(len(frame_items) * 2, 40))
+        back_ov = self._longest_overlap_msgs(frame_items, self.messages[:head_len])
         if back_ov > 0:
             self.last_frame_keys = keys
+            meta_changed = False
+            for j in range(back_ov):
+                if self._sync_item_meta(self.messages[j], frame_items[len(frame_items) - back_ov + j]):
+                    meta_changed = True
             prefix = frame_items[:-back_ov]
             if prefix:
                 self.messages = (prefix + self.messages)[-5000:]
                 self._rewrite_messages()
-            return prefix
+                meta_changed = False
+            return prefix, meta_changed
 
-        # 4. Non-overlapping fresh batch (e.g. burst > 1 screen) -> dedupe & append
+        # 4. Non-overlapping fresh batch (e.g. burst > 1 screen) -> dedupe & append (avatar-aware for group buys)
         self.last_frame_keys = keys
-        recent_set = {(m["kind"], m.get("chat_time", ""), m["text"]) for m in self.messages[-160:]}
-        added = [m for m in frame_items if (m["kind"], m["chat_time"], m["text"]) not in recent_set]
+        recent_set = {(m["kind"], m.get("chat_time", ""), m.get("avatar_hash", ""), m["text"]) for m in self.messages[-160:]}
+        added = [m for m in frame_items if (m["kind"], m["chat_time"], m.get("avatar_hash", ""), m["text"]) not in recent_set]
         self._append_messages(added)
-        return added
+        return added, False
 
-    def merge_backfill(self, raw_msgs: list[dict], ts: str) -> dict:
-        """Merge a full chronologically stitched [oldest..newest] backfill batch without losing existing metadata."""
+    def merge_backfill(
+        self,
+        raw_msgs: list[dict],
+        ts: str,
+        range_key: str = "today",
+        authoritative: bool = False,
+    ) -> dict:
+        """Merge a full chronologically stitched [oldest..newest] backfill batch with universal positional metadata sync."""
         if not raw_msgs:
             return {"added": 0, "total": len(self.messages), "today": len(self.get_today_messages())}
 
@@ -475,61 +583,127 @@ class GroupStore:
         if not ordered:
             return {"added": 0, "total": len(self.messages), "today": len(self.get_today_messages())}
 
+        # Carry over already-parsed OCR/file text from existing cache before merging/reconciling
+        ocr_by_img = {m["image_file"]: m["ocr_text"] for m in self.messages if m.get("image_file") and m.get("ocr_text")}
+        file_by_text = {
+            m["text"]: (m.get("extracted_text", ""), m.get("file_path", ""), m.get("file_name", ""))
+            for m in self.messages
+            if m.get("kind") == "file" and m.get("extracted_text")
+        }
+        for it in ordered:
+            if it.get("image_file") and not it.get("ocr_text") and it["image_file"] in ocr_by_img:
+                it["ocr_text"] = ocr_by_img[it["image_file"]]
+            if it.get("kind") == "file" and not it.get("extracted_text") and it["text"] in file_by_text:
+                ex_t, f_p, f_n = file_by_text[it["text"]]
+                it["extracted_text"] = ex_t
+                if f_p:
+                    it["file_path"] = f_p
+                if f_n:
+                    it["file_name"] = f_n
+
         before_len = len(self.messages)
+        dirty = False
         if not self.messages:
             self.messages = ordered[-5000:]
-            self._rewrite_messages()
+            dirty = True
+        elif authoritative:
+            # Backfill reached the full cutoff/top: preserve strictly older history & replace [cutoff..newest] cleanly
+            today_d = datetime.now().astimezone().date()
+            cutoff_d = (
+                today_d - timedelta(days=2)
+                if range_key == "3days"
+                else (today_d - timedelta(days=6) if range_key == "week" else today_d)
+            )
+            older_kept = [m for m, d in self._resolved_dates() if d < cutoff_d]
+            if not older_kept:
+                self.messages = ordered[-5000:]
+            else:
+                ord_pairs = self._resolve_dates_for(ordered)
+                in_range = [m for m, d in ord_pairs if d >= cutoff_d]
+                self.messages = (older_kept + (in_range or ordered))[-5000:]
+            dirty = True
         else:
-            o_keys = [(m["kind"], m["text"]) for m in ordered]
-            e_keys = [(m["kind"], m["text"]) for m in self.messages]
-
-            # Case A: Existing oldest messages appear inside the backfilled batch -> prepend everything before anchor
-            anchor_sig_len = min(3, len(e_keys))
-            anchor_sig = e_keys[:anchor_sig_len]
+            # Case A: Existing oldest messages appear inside the backfilled batch -> prepend before anchor & sync overlap
+            anchor_sig_len = min(3, len(self.messages))
             anchor_pos = -1
-            for i in range(len(o_keys) - anchor_sig_len + 1):
-                if o_keys[i : i + anchor_sig_len] == anchor_sig:
+            for i in range(len(ordered) - anchor_sig_len + 1):
+                if all(self._msgs_match(ordered[i + j], self.messages[j]) for j in range(anchor_sig_len)):
                     anchor_pos = i
                     break
 
             if anchor_pos >= 0:
                 prefix = ordered[:anchor_pos]
-                # Check if backfill also captured newer messages beyond self.messages[-1]
-                tail_sig_len = min(3, len(e_keys))
-                tail_sig = e_keys[-tail_sig_len:]
+                tail_sig_len = min(3, len(self.messages))
                 suffix = []
-                for i in range(len(o_keys) - tail_sig_len, anchor_pos - 1, -1):
-                    if o_keys[i : i + tail_sig_len] == tail_sig:
+                for i in range(len(ordered) - tail_sig_len, anchor_pos - 1, -1):
+                    if all(
+                        self._msgs_match(ordered[i + j], self.messages[len(self.messages) - tail_sig_len + j])
+                        for j in range(tail_sig_len)
+                    ):
                         suffix = ordered[i + tail_sig_len :]
                         break
-                # Backfill any missing chat_time, sender, avatar_hash, or image_file on matched existing messages
                 for j in range(min(len(self.messages), len(ordered) - anchor_pos)):
-                    src_m = ordered[anchor_pos + j]
-                    dst_m = self.messages[j]
-                    if not dst_m.get("chat_time") and src_m.get("chat_time"):
-                        dst_m["chat_time"] = src_m["chat_time"]
-                    if not dst_m.get("avatar_hash") and src_m.get("avatar_hash"):
-                        dst_m["avatar_hash"] = src_m["avatar_hash"]
-                    if not dst_m.get("sender") and src_m.get("sender"):
-                        dst_m["sender"] = src_m["sender"]
-                    if not dst_m.get("image_file") and src_m.get("image_file"):
-                        dst_m["image_file"] = src_m["image_file"]
-                self.messages = (prefix + self.messages + suffix)[-5000:]
-                self._rewrite_messages()
+                    if not self._msgs_match(self.messages[j], ordered[anchor_pos + j]):
+                        break
+                    if self._sync_item_meta(self.messages[j], ordered[anchor_pos + j]):
+                        dirty = True
+                if prefix or suffix:
+                    self.messages = (prefix + self.messages + suffix)[-5000:]
+                    dirty = True
             else:
-                # Case B: Suffix of ordered overlaps prefix of existing
-                back_ov = self._longest_overlap(o_keys, e_keys[: min(len(e_keys), len(o_keys))])
-                if back_ov > 0:
-                    prefix = ordered[:-back_ov]
-                    self.messages = (prefix + self.messages)[-5000:]
-                    self._rewrite_messages()
+                # Case A2: Backfill slice (e.g. today-only) is contained inside or overlaps the tail of self.messages
+                sub_pos = self._find_subseq_msgs(self.messages, ordered)
+                if sub_pos >= 0:
+                    for j, src_m in enumerate(ordered):
+                        if self._sync_item_meta(self.messages[sub_pos + j], src_m):
+                            dirty = True
                 else:
-                    # Case C: Disjoint -> prepend any messages not already present
-                    existing_set = {(m["kind"], m["text"]) for m in self.messages}
-                    prefix = [m for m in ordered if (m["kind"], m["text"]) not in existing_set]
-                    if prefix:
-                        self.messages = (prefix + self.messages)[-5000:]
-                        self._rewrite_messages()
+                    fwd_ov = self._longest_overlap_msgs(self.messages, ordered)
+                    if fwd_ov > 0:
+                        ov_start = len(self.messages) - fwd_ov
+                        for j in range(fwd_ov):
+                            if self._sync_item_meta(self.messages[ov_start + j], ordered[j]):
+                                dirty = True
+                        suffix = ordered[fwd_ov:]
+                        if suffix:
+                            self.messages = (self.messages + suffix)[-5000:]
+                            dirty = True
+                    else:
+                        # Case B: Suffix of ordered overlaps prefix of existing
+                        back_ov = self._longest_overlap_msgs(ordered, self.messages[: min(len(self.messages), len(ordered))])
+                        if back_ov > 0:
+                            for j in range(back_ov):
+                                if self._sync_item_meta(self.messages[j], ordered[len(ordered) - back_ov + j]):
+                                    dirty = True
+                            prefix = ordered[:-back_ov]
+                            if prefix:
+                                self.messages = (prefix + self.messages)[-5000:]
+                                dirty = True
+                        else:
+                            # Case C: Non-contiguous -> monotonic 1-to-1 metadata sync + prepend genuinely missing messages
+                            scan_start = 0
+                            matched_ordered: set[int] = set()
+                            for oi, src_m in enumerate(ordered):
+                                for idx in range(scan_start, len(self.messages)):
+                                    if self._msgs_match(self.messages[idx], src_m):
+                                        if self._sync_item_meta(self.messages[idx], src_m):
+                                            dirty = True
+                                        matched_ordered.add(oi)
+                                        scan_start = idx + 1
+                                        break
+                            existing_keys = {(m["kind"], m["text"]) for m in self.messages}
+                            prefix = [
+                                m for oi, m in enumerate(ordered)
+                                if oi not in matched_ordered and (m["kind"], m["text"]) not in existing_keys
+                            ]
+                            if prefix:
+                                self.messages = (prefix + self.messages)[-5000:]
+                                dirty = True
+
+        if self._propagate_avatar_names():
+            dirty = True
+        if dirty:
+            self._rewrite_messages()
 
         for it in ordered:
             if it.get("image_file"):
@@ -693,38 +867,42 @@ class GroupStore:
                 if last_msg.get("avatar_hash"):
                     exact_upgraded = self._record_exact_avatar(last_msg["avatar_hash"], preview["sender"])
 
-        new_items = self._align_and_merge(frame_items)
+        new_items, meta_changed = self._align_and_merge(frame_items)
         file_enriched = False
         for ni in new_items:
             if ni.get("kind") == "file" or file_parser.extract_filename_from_text(ni.get("text", "")):
                 ni["kind"] = "file"
                 if self._enrich_file_message(ni):
                     file_enriched = True
-        if file_enriched:
-            self._rewrite_messages()
 
-        # Backfill image_file, sender nickname & avatar_hash onto already-recorded visible messages
-        updated_existing = exact_upgraded
+        updated_existing = exact_upgraded or meta_changed or file_enriched
+        if self._propagate_avatar_names():
+            updated_existing = True
         for fi in frame_items:
-            fi_ah = (fi.get("avatar_hash") or "").strip()
-            fi_sender = self._resolve_sender(fi.get("sender") or "", fi_ah)
             img_f = (fi.get("image_file") or "").strip()
-            for existing in reversed(self.messages[-50:]):
-                if existing.get("kind") == fi.get("kind") and existing.get("text") == fi.get("text"):
-                    if fi_ah and not existing.get("avatar_hash"):
-                        existing["avatar_hash"] = fi_ah
-                        updated_existing = True
-                    if fi_sender and (not existing.get("sender") or (fi_ah and (self.avatar_map.get(fi_ah) or {}).get("exact") and existing.get("sender") != fi_sender)):
-                        existing["sender"] = fi_sender
-                        updated_existing = True
-                    if img_f and existing.get("kind") == "image" and not existing.get("image_file"):
-                        existing["image_file"] = img_f
-                        updated_existing = True
-                    break
             if img_f:
                 self._schedule_image_ocr(img_f)
         if updated_existing:
             self._rewrite_messages()
+
+        non_sys = [m for m in frame_items if m.get("kind") not in ("time", "system")]
+        f_sender = sum(1 for m in non_sys if m.get("sender"))
+        f_avatar = sum(1 for m in non_sys if m.get("avatar_hash"))
+        f_img = sum(1 for m in non_sys if m.get("image_file"))
+        if new_items or updated_existing:
+            LOG.info(
+                "ingest group_id=%s mode=%s frame=%d added=%d updated=%s with_sender=%d/%d with_avatar=%d with_img=%d avatars_cached=%d",
+                self.group_id, self.mode, len(non_sys), len(new_items), updated_existing,
+                f_sender, len(non_sys), f_avatar, f_img, sum(1 for k in self.avatar_map if k != "_v"),
+            )
+        elif non_sys and f_sender == 0:
+            sig = (len(non_sys), f_avatar)
+            if self._last_zero_nick_sig != sig:
+                self._last_zero_nick_sig = sig
+                LOG.warning(
+                    "ingest zero nicknames detected group_id=%s mode=%s frame=%d with_avatar=%d",
+                    self.group_id, self.mode, len(non_sys), f_avatar,
+                )
 
     @staticmethod
     def _infer_date(msg: dict) -> date:
@@ -761,8 +939,9 @@ class GroupStore:
                 return base
         return base
 
-    def _resolved_dates(self) -> list[tuple[dict, date]]:
-        pairs = [(m, self._infer_date(m)) for m in self.messages]
+    @classmethod
+    def _resolve_dates_for(cls, msgs: list[dict]) -> list[tuple[dict, date]]:
+        pairs = [(m, cls._infer_date(m)) for m in msgs]
         for i in range(len(pairs) - 2, -1, -1):
             m_curr, d_curr = pairs[i]
             m_next, d_next = pairs[i + 1]
@@ -770,6 +949,9 @@ class GroupStore:
                 if d_next < d_curr:
                     pairs[i] = (m_curr, d_next)
         return pairs
+
+    def _resolved_dates(self) -> list[tuple[dict, date]]:
+        return self._resolve_dates_for(self.messages)
 
     def get_today_messages(self) -> list[dict]:
         today = datetime.now().astimezone().date()
@@ -794,6 +976,7 @@ class AppState:
         self.legacy_wechat_running = False
         self.last_poll_at = ""
         self.last_error = ""
+        self._last_logged_err = ""
         self.open_chats: list[dict] = []
         self.stores: dict[str, GroupStore] = {}
         self.sync_stores_with_config()
@@ -825,6 +1008,11 @@ class AppState:
             self.wechat_running = bool(payload.get("wechat_running"))
             self.legacy_wechat_running = bool(payload.get("legacy_wechat_running"))
             self.last_error = payload.get("error") or ""
+            if self.last_error and self.last_error != self._last_logged_err:
+                self._last_logged_err = self.last_error
+                LOG.warning("reader batch error: %s", self.last_error)
+            elif not self.last_error:
+                self._last_logged_err = ""
             open_chats = payload.get("open_chats") or []
             if isinstance(open_chats, dict):
                 open_chats = [open_chats]
@@ -836,12 +1024,20 @@ class AppState:
             for gid, snap in results.items():
                 if gid in self.stores and isinstance(snap, dict):
                     gn = gname_map.get(gid, "")
+                    prev_md = self.stores[gid].mode
                     md = str(snap.get("mode") or "")
                     hwnd = int(snap.get("hwnd") or 0)
                     pid = int(snap.get("pid") or 0)
+                    if md and md != prev_md:
+                        LOG.info("group mode changed group_id=%s %s->%s hwnd=%s", gid, prev_md, md, hwnd)
                     # Skip ingesting mid-scroll frames while silent history backfill is running for this group
                     if gid not in BACKFILL_RUNNING:
                         self.stores[gid].ingest(snap, ts)
+                    else:
+                        self.stores[gid].mode = md or self.stores[gid].mode
+                        self.stores[gid].hwnd = hwnd or self.stores[gid].hwnd
+                        self.stores[gid].pid = pid or self.stores[gid].pid
+                        self.stores[gid].last_poll_at = ts
                     CLOAK.observe_group_window(gid, gn, hwnd, pid, md)
                     # Auto-backfill today's history once when a newly added group's independent window connects
                     if (
@@ -1008,6 +1204,8 @@ def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
         if group_id in BACKFILL_RUNNING:
             return {"ok": False, "error": "该群正在后台补录历史消息，请稍候。"}
         BACKFILL_RUNNING.add(group_id)
+    t0 = time.monotonic()
+    LOG.info("backfill start group_id=%s range=%s", group_id, range_key)
     try:
         b64 = base64.b64encode(grp["name"].encode("utf-8")).decode("ascii")
         timeout_sec = 45 if range_key == "today" else (75 if range_key == "3days" else 110)
@@ -1017,6 +1215,7 @@ def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
         )
         if not res.get("ok"):
             err = res.get("error") or "补录失败"
+            LOG.warning("backfill failed group_id=%s range=%s error=%s", group_id, range_key, err)
             msg_map = {
                 "wechat_closed": "电脑微信未打开，请先打开微信。",
                 "window_not_open": "未找到该群打开的窗口，请在微信双击该群弹出小窗后再补录。",
@@ -1028,7 +1227,21 @@ def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
             raw_msgs = [raw_msgs]
         ts = res.get("ts") or now_iso()
         with STATE_LOCK:
-            merged = store.merge_backfill(raw_msgs, ts)
+            authoritative = bool(res.get("reached_cutoff") or res.get("reached_top"))
+            merged = store.merge_backfill(raw_msgs, ts, range_key=range_key, authoritative=authoritative)
+            today_msgs = store.get_today_messages()
+            today_with_sender = sum(1 for m in today_msgs if m.get("sender"))
+        non_sys = [m for m in raw_msgs if m.get("kind") not in ("time", "system")]
+        raw_sender = sum(1 for m in non_sys if m.get("sender"))
+        raw_avatar = sum(1 for m in non_sys if m.get("avatar_hash"))
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        LOG.info(
+            "backfill done group_id=%s range=%s steps=%d raw=%d raw_sender=%d/%d raw_avatar=%d added=%d today=%d today_sender=%d/%d reached_cutoff=%s reached_top=%s elapsed_ms=%d",
+            group_id, range_key, int(res.get("steps") or 0), len(non_sys),
+            raw_sender, len(non_sys), raw_avatar, merged["added"],
+            merged["today"], today_with_sender, len(today_msgs),
+            bool(res.get("reached_cutoff")), bool(res.get("reached_top")), elapsed_ms,
+        )
         return {
             "ok": True,
             "range": range_key,
@@ -1038,6 +1251,7 @@ def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
             **merged,
         }
     except Exception as exc:
+        LOG.exception("backfill exception group_id=%s range=%s", group_id, range_key)
         return {"ok": False, "error": f"后台补录异常：{exc}"}
     finally:
         with STATE_LOCK:
@@ -1057,6 +1271,7 @@ def reader_loop() -> None:
     while not STOP_EVENT.is_set():
         cfg = load_config()
         interval_ms = max(1200, int(float(cfg.get("poll_interval_sec", 2.0)) * 1000))
+        LOG.info("reader daemon starting interval_ms=%d", interval_ms)
         proc = subprocess.Popen(
             [
                 "powershell",
@@ -1080,7 +1295,15 @@ def reader_loop() -> None:
             errors="replace",
             creationflags=creationflags,
         )
-        assert proc.stdout is not None
+        assert proc.stdout is not None and proc.stderr is not None
+
+        def _drain_stderr(pipe) -> None:
+            for err_line in pipe:
+                s = err_line.strip()
+                if s:
+                    LOG.warning("reader stderr: %s", s[:400])
+
+        threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True).start()
         for line in proc.stdout:
             if STOP_EVENT.is_set():
                 proc.terminate()
@@ -1091,9 +1314,11 @@ def reader_loop() -> None:
             try:
                 STATE.ingest_batch(json.loads(line))
             except json.JSONDecodeError:
+                LOG.warning("reader invalid json line: %s", line[:200])
                 continue
         proc.wait()
         if not STOP_EVENT.is_set():
+            LOG.warning("reader daemon exited rc=%s, restarting in 2s", proc.returncode)
             time.sleep(2)
 
 
@@ -1243,6 +1468,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 payload = {
                     "app": {
                         "version": APP_VERSION,
+                        "boot_id": BOOT_ID,
                         "data_dir": str(DATA_ROOT),
                         "wechat_running": STATE.wechat_running,
                         "legacy_wechat_running": STATE.legacy_wechat_running,
@@ -1273,6 +1499,22 @@ class AppHandler(BaseHTTPRequestHandler):
                     "task_templates": scheduler.TASK_TEMPLATES,
                 }
             self._send_json(payload)
+            return
+
+        if path == "/api/logs":
+            limit = 200
+            for kv in query.split("&"):
+                if kv.startswith("lines="):
+                    try:
+                        limit = int(kv.split("=", 1)[1])
+                    except ValueError:
+                        limit = 200
+            lf = app_logger.get_log_file()
+            self._send_json({
+                "ok": True,
+                "path": str(lf) if lf else "",
+                "lines": app_logger.read_tail_lines(limit),
+            })
             return
 
         if path == "/api/wechat/scan":
@@ -1311,6 +1553,28 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"请求格式错误：{exc}"}, status=HTTPStatus.BAD_REQUEST)
             return
 
+        if path == "/api/app/activate":
+            focus_only = bool(body.get("focus_only", False))
+            cfg = load_config()
+            port = int(cfg.get("port", 8765))
+            hwnd = open_client_window(f"http://127.0.0.1:{port}", focus_only=focus_only)
+            self._send_json({"ok": True, "activated": bool(hwnd), "hwnd": hwnd})
+            return
+
+        if path == "/api/logs/open_dir":
+            lf = app_logger.get_log_file()
+            log_dir = lf.parent if lf else (DATA_ROOT / "logs")
+            log_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                if lf and lf.exists():
+                    subprocess.Popen(["explorer.exe", f"/select,{lf}"])
+                else:
+                    subprocess.Popen(["explorer.exe", str(log_dir)])
+                self._send_json({"ok": True, "path": str(lf or log_dir)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/wechat/launch":
             self._send_json(launch_wechat())
             return
@@ -1345,6 +1609,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     res = CLOAK.restore_all(mark_released=True)
                 else:
                     res = {"ok": False, "error": f"不支持的窗口操作：{action}"}
+                LOG.info("api dock action=%s group_id=%s ok=%s count=%s", action, target_gid, res.get("ok"), res.get("count"))
                 self._send_json(res)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)})
@@ -1567,12 +1832,18 @@ class AppHandler(BaseHTTPRequestHandler):
                         AGENT_JOBS[jid]["status"] = "done"
                         AGENT_JOBS[jid]["user_turn"] = user_turn
                         AGENT_JOBS[jid]["ai_turn"] = ai_turn
+                    LOG.info(
+                        "agent done group_id=%s model=%s steps=%d msg_count=%d elapsed_ms=%d",
+                        gid, res.get("model"), len(res.get("steps") or []), res.get("msg_count", 0), res.get("elapsed_ms", 0),
+                    )
                 except llm_client.LLMError as exc:
+                    LOG.warning("agent llm_error group_id=%s code=%s", gid, exc.code)
                     with AGENT_JOBS_LOCK:
                         AGENT_JOBS[jid]["status"] = "error"
                         AGENT_JOBS[jid]["error"] = exc.user_message
                         AGENT_JOBS[jid]["error_obj"] = exc.to_dict()
                 except Exception as exc:
+                    LOG.exception("agent exception group_id=%s", gid)
                     with AGENT_JOBS_LOCK:
                         AGENT_JOBS[jid]["status"] = "error"
                         AGENT_JOBS[jid]["error"] = str(exc)
@@ -1850,10 +2121,16 @@ class AppHandler(BaseHTTPRequestHandler):
                     ensure_ocr_fn=store.ensure_images_ocr,
                 )
                 _persist_vision_cache(llm_cfg)
+                LOG.info(
+                    "chat done group_id=%s model=%s msg_count=%d vision=%s elapsed_ms=%d",
+                    gid, res.get("model"), len(ctx_msgs), llm_client.get_vision_status(llm_cfg), res.get("elapsed_ms", 0),
+                )
             except llm_client.LLMError as exc:
+                LOG.warning("chat llm_error group_id=%s code=%s", gid, exc.code)
                 self._send_json(exc.to_dict(), status=HTTPStatus.BAD_GATEWAY)
                 return
             except Exception as exc:
+                LOG.exception("chat exception group_id=%s", gid)
                 self._send_json({"ok": False, "error_code": "unknown", "error": f"分析失败：{exc}", "detail": str(exc), "action": "retry"}, status=HTTPStatus.BAD_GATEWAY)
                 return
 
@@ -1913,33 +2190,98 @@ def is_port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def open_client_window(url: str) -> None:
-    """Open native-feeling chromeless desktop window via built-in Edge/Chrome --app mode, fallback to default browser."""
-    candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    ]
-    for exe in candidates:
-        if os.path.exists(exe):
-            EDGE_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-            subprocess.Popen(
-                [
-                    exe,
-                    f"--app={url}",
-                    "--window-size=1320,860",
-                    f"--user-data-dir={EDGE_PROFILE_DIR}",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+def open_client_window(url: str, focus_only: bool = False) -> int:
+    """Single-instance desktop window launcher: restores/focuses existing app window before ever spawning a new one."""
+    global APP_WINDOW_HWND, _LAST_WIN_LAUNCH_AT
+    with APP_WIN_LOCK:
+        existing = window_cloak.focus_app_window(APP_WIN_TITLE, cached_hwnd=APP_WINDOW_HWND)
+        if existing:
+            APP_WINDOW_HWND = existing
+            LOG.info("app window activated existing hwnd=%s", existing)
+            return existing
+        if focus_only:
+            return 0
+
+        # Guard against rapid double-click while Edge/Chrome is still initializing its window
+        if time.monotonic() - _LAST_WIN_LAUNCH_AT < 3.0:
+            for _ in range(10):
+                time.sleep(0.25)
+                existing = window_cloak.focus_app_window(APP_WIN_TITLE, cached_hwnd=APP_WINDOW_HWND)
+                if existing:
+                    APP_WINDOW_HWND = existing
+                    LOG.info("app window activated after launch wait hwnd=%s", existing)
+                    return existing
+            return 0
+
+        candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ]
+        launched = False
+        for exe in candidates:
+            if os.path.exists(exe):
+                EDGE_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+                subprocess.Popen(
+                    [
+                        exe,
+                        f"--app={url}",
+                        "--window-size=1320,860",
+                        f"--user-data-dir={EDGE_PROFILE_DIR}",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                launched = True
+                _LAST_WIN_LAUNCH_AT = time.monotonic()
+                LOG.info("app window launched exe=%s", Path(exe).name)
+                break
+        if not launched:
+            webbrowser.open(url)
+            _LAST_WIN_LAUNCH_AT = time.monotonic()
+            LOG.info("app window launched via default browser")
+
+    def _capture_hwnd() -> None:
+        global APP_WINDOW_HWND
+        for _ in range(20):
+            time.sleep(0.25)
+            h = window_cloak.find_app_window(APP_WIN_TITLE)
+            if h:
+                APP_WINDOW_HWND = h
+                LOG.info("app window tracked hwnd=%s", h)
+                return
+
+    threading.Thread(target=_capture_hwnd, daemon=True).start()
+    return 0
+
+
+def _activate_running_instance(port: int) -> None:
+    """Bring the already-running single instance window to foreground (or ask primary backend to open 1 window)."""
+    if window_cloak.focus_app_window(APP_WIN_TITLE):
+        LOG.info("secondary launch focused existing app window directly")
+        return
+    url = f"http://127.0.0.1:{port}/api/app/activate"
+    for _ in range(8):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
             )
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                resp.read()
+            LOG.info("secondary launch requested primary instance activation")
             return
-    webbrowser.open(url)
+        except Exception:
+            time.sleep(0.25)
 
 
 def main() -> None:
-    global SERVER_REF
+    global SERVER_REF, _SINGLE_MUTEX_HANDLE
     if hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1951,11 +2293,13 @@ def main() -> None:
     port = int(cfg.get("port", 8765))
     url = f"http://127.0.0.1:{port}"
 
-    # Single-instance behavior: if already running, just bring up the desktop window
-    if is_port_open(port):
+    # OS-level atomic single-instance lock + port check: never allow duplicate backends or duplicate app windows
+    mutex_handle, already_exists = window_cloak.acquire_single_instance_mutex()
+    if already_exists or is_port_open(port):
         if not no_window:
-            open_client_window(url)
+            _activate_running_instance(port)
         return
+    _SINGLE_MUTEX_HANDLE = mutex_handle
 
     atexit.register(CLOAK.restore_all)
     t = threading.Thread(target=reader_loop, daemon=True)
@@ -1964,6 +2308,10 @@ def main() -> None:
     SCHEDULER.start()
 
     SERVER_REF = ThreadingHTTPServer(("127.0.0.1", port), AppHandler)
+    LOG.info(
+        "app started version=%s port=%d data_dir=%s log_file=%s frozen=%s",
+        APP_VERSION, port, DATA_ROOT, app_logger.get_log_file(), getattr(sys, "frozen", False),
+    )
     if sys.stdout:
         print(f"WeChat Group AI running at {url} (data: {DATA_ROOT})", flush=True)
 
@@ -1975,6 +2323,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        LOG.info("app shutting down")
         STOP_EVENT.set()
         CLOAK.restore_all(mark_released=False)
         SERVER_REF.server_close()
