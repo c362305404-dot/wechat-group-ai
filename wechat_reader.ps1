@@ -255,6 +255,54 @@ public class WxWinCap {
         }
     }
 
+    // Fallback side detector for tall messages whose top/avatar scrolled off the viewport
+    public static string DetectSideOnly(Bitmap winBmp, int rx, int ry, int rw, int rh) {
+        int x0 = Math.Max(0, rx);
+        int y0 = Math.Max(0, ry);
+        int x1 = Math.Min(winBmp.Width, rx + rw);
+        int y1 = Math.Min(winBmp.Height, ry + rh);
+        int w = x1 - x0;
+        int h = y1 - y0;
+        if (w < 140 || h < 28) return "unknown";
+
+        BitmapData bd = winBmp.LockBits(new Rectangle(x0, y0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try {
+            int st = bd.Stride;
+            byte[] buf = new byte[st * h];
+            Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+            int[] bR = new int[3], bG = new int[3], bB = new int[3];
+            int[] bx = new int[] { 6, Math.Max(0, w - 7), 6 };
+            int[] by = new int[] { 2, 2, Math.Max(0, h - 3) };
+            for (int i = 0; i < 3; i++) {
+                int o = by[i] * st + bx[i] * 4;
+                bB[i] = buf[o]; bG[i] = buf[o + 1]; bR[i] = buf[o + 2];
+            }
+            Array.Sort(bR); Array.Sort(bG); Array.Sort(bB);
+            int bgR = bR[1], bgG = bG[1], bgB = bB[1];
+
+            // Count WeChat green self-bubble pixels + compare left vs right bubble occupancy
+            int greenSelf = 0, leftInk = 0, rightInk = 0;
+            int stepY = Math.Max(1, h / 24);
+            for (int y = 4; y < h - 4; y += stepY) {
+                for (int x = 58; x < w - 58; x += 3) {
+                    int o = y * st + x * 4;
+                    int b = buf[o], g = buf[o + 1], r = buf[o + 2];
+                    int diff = Math.Abs(r - bgR) + Math.Abs(g - bgG) + Math.Abs(b - bgB);
+                    if (diff > 18) {
+                        if (g - r >= 14 && g - b >= 20 && g >= 165) greenSelf++;
+                        if (x < w / 2) leftInk++; else rightInk++;
+                    }
+                }
+            }
+            if (greenSelf >= 12) return "self";
+            if (rightInk > leftInk * 2 && rightInk >= 20) return "self";
+            if (leftInk > rightInk * 2 && leftInk >= 20) return "other";
+            return "unknown";
+        } finally {
+            winBmp.UnlockBits(bd);
+        }
+    }
+
     // Detect message side (self vs other), compute 12-char avatar fingerprint, and optionally extract 3x contrast-boosted nickname strip.
     public static Bitmap ExtractNickInfo(Bitmap winBmp, int rx, int ry, int rw, int rh, bool needStrip, out string side, out string avatarHash) {
         side = "unknown";
@@ -384,25 +432,30 @@ public class WxWinCap {
                 }
             }
             if (bandStart < 0 || (bandEnd - bandStart) < 4 || (bandEnd - bandStart) > Math.Min(26, Math.Max(20, (int)(avSize * 0.62)))) return null;
-            // Reject if band touches the bottom of scan window (likely top of bubble when nickname is hidden)
-            if (bandEnd >= maxY - 1 && (bandStart - avTop) > (int)(avSize * 0.40)) return null;
+            // Reject any band touching the bottom of the scan window (indicates a bubble/image with no nickname row above it)
+            if (bandEnd >= maxY - 1) return null;
 
             int sy0 = Math.Max(0, bandStart - 3);
             int sy1 = Math.Min(h - 1, bandEnd + 3);
             int sh = sy1 - sy0 + 1;
             int tightX0 = nx1, tightX1 = nx0, maxDiff = 0;
+            int nonBgPixels = 0;
             for (int y = sy0; y <= sy1; y++) {
                 for (int x = nx0; x < nx1; x++) {
                     int o = y * st + x * 4;
                     int d = Math.Abs(buf[o + 2] - bgR) + Math.Abs(buf[o + 1] - bgG) + Math.Abs(buf[o] - bgB);
                     if (d > maxDiff) maxDiff = d;
                     if (d > 14) {
+                        nonBgPixels++;
                         if (x < tightX0) tightX0 = x;
                         if (x > tightX1) tightX1 = x;
                     }
                 }
             }
             if (tightX1 <= tightX0 || maxDiff < 22) return null;
+            // Reject solid filled white bubbles (nickname text strokes occupy sparse area, never > 78% solid fill)
+            int bandArea = Math.Max(1, (bandEnd - bandStart + 1) * (tightX1 - tightX0 + 1));
+            if ((double)nonBgPixels / (double)bandArea > 0.78 && (tightX1 - tightX0) > 28) return null;
             int sx0 = Math.Max(nx0, tightX0 - 3);
             int sw = Math.Min(nx1 - sx0, (tightX1 - sx0) + 6);
             if (sw < 4) return null;
@@ -737,9 +790,12 @@ function Recognize-NickBatch([System.Collections.ArrayList]$PendingStrips) {
     return $results
 }
 
-function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [string]$OutMediaDir) {
+function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [string]$OutMediaDir, [string]$ChatTitle = "", [string]$MemberCount = "") {
     $list = $Win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $CondChatList)
     if ($null -eq $list) { return ,@() }
+
+    $isDirectChat = ([string]::IsNullOrWhiteSpace($MemberCount) -and -not [string]::IsNullOrWhiteSpace($ChatTitle))
+    $directPeerName = $ChatTitle.Trim()
 
     $rawNodes = New-Object System.Collections.ArrayList
     $child = $Walker.GetFirstChild($list)
@@ -798,16 +854,37 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
                     $ah = $ahOut
                     if ($side -eq "self") {
                         $sender = $selfLabel
-                    } elseif ($side -eq "other" -and $ah) {
-                        if ($script:AvatarNickCache.ContainsKey($ah)) {
-                            $sender = [string]$script:AvatarNickCache[$ah]
-                        } elseif (-not $seenPendingAh.ContainsKey($ah)) {
-                            $side2 = ""; $ah2 = ""
-                            $stBmp = [WxWinCap]::ExtractNickInfo($winCap.bmp, $rx, $ry, $rw, $rh, $true, [ref]$side2, [ref]$ah2)
-                            if ($null -ne $stBmp) {
-                                $seenPendingAh[$ah] = $true
-                                [void]$pendingNicks.Add(@{ ah = $ah; bmp = $stBmp })
+                    } elseif ($side -eq "other") {
+                        if ($isDirectChat) {
+                            # 1-on-1 chat has no above-bubble nickname; title bar contact name is 100% authoritative
+                            $sender = $directPeerName
+                        } elseif ($ah) {
+                            if ($script:AvatarNickCache.ContainsKey($ah)) {
+                                $sender = [string]$script:AvatarNickCache[$ah]
+                            } elseif (-not $seenPendingAh.ContainsKey($ah)) {
+                                $side2 = ""; $ah2 = ""
+                                $stBmp = [WxWinCap]::ExtractNickInfo($winCap.bmp, $rx, $ry, $rw, $rh, $true, [ref]$side2, [ref]$ah2)
+                                if ($null -ne $stBmp) {
+                                    $seenPendingAh[$ah] = $true
+                                    [void]$pendingNicks.Add(@{ ah = $ah; bmp = $stBmp })
+                                }
                             }
+                        }
+                    }
+                } else {
+                    # Tall message scrolled partly past viewport top/bottom: detect side from visible bubble slice
+                    $visTop = [math]::Max($r.Top, $listRect.Top)
+                    $visBot = [math]::Min($r.Bottom, $listRect.Bottom)
+                    if (($visBot - $visTop) -ge 34) {
+                        $rx = [int][math]::Round($r.X - $winCap.originX)
+                        $ry = [int][math]::Round($visTop - $winCap.originY)
+                        $rw = [int][math]::Round($r.Width)
+                        $rh = [int][math]::Round($visBot - $visTop)
+                        $sideVis = [WxWinCap]::DetectSideOnly($winCap.bmp, $rx, $ry, $rw, $rh)
+                        if ($sideVis -eq "self") {
+                            $sender = $selfLabel
+                        } elseif ($sideVis -eq "other" -and $isDirectChat) {
+                            $sender = $directPeerName
                         }
                     }
                 }
@@ -827,7 +904,7 @@ function Read-MessageList([System.Windows.Automation.AutomationElement]$Win, [st
             })
         }
 
-        if ($pendingNicks.Count -gt 0) {
+        if ($pendingNicks.Count -gt 0 -and -not $isDirectChat) {
             $recognized = Recognize-NickBatch $pendingNicks
             foreach ($k in $recognized.Keys) {
                 $script:AvatarNickCache[$k] = $recognized[$k]
@@ -956,7 +1033,7 @@ function Read-TargetFromContext($Ctx, [string]$Target, [string]$OutMediaDir) {
 
     foreach ($ow in $Ctx.otherWins) {
         if ((Match-GroupName $ow.info.title $Target) -or (Match-GroupName $ow.winName $Target)) {
-            $msgs = Read-MessageList $ow.win $OutMediaDir
+            $msgs = Read-MessageList $ow.win $OutMediaDir $ow.info.title $ow.info.count
             $hwnd = [IntPtr]$ow.win.Current.NativeWindowHandle
             $isMin = ($hwnd -ne [IntPtr]::Zero -and [WxWinCap]::IsIconic($hwnd))
             return [ordered]@{
@@ -973,7 +1050,7 @@ function Read-TargetFromContext($Ctx, [string]$Target, [string]$OutMediaDir) {
     }
 
     if ($null -ne $Ctx.mainWin -and $null -ne $Ctx.mainInfo -and (Match-GroupName $Ctx.mainInfo.title $Target)) {
-        $msgs = Read-MessageList $Ctx.mainWin $OutMediaDir
+        $msgs = Read-MessageList $Ctx.mainWin $OutMediaDir $Ctx.mainInfo.title $Ctx.mainInfo.count
         return [ordered]@{
             wechat_running  = $true
             mode            = "main_window"
@@ -1159,16 +1236,22 @@ if ($BackfillGroupB64) {
 
     $targetWin = $null
     $mode = ""
+    $bfTitle = ""
+    $bfCount = ""
     foreach ($ow in $ctx.otherWins) {
         if ((Match-GroupName $ow.info.title $target) -or (Match-GroupName $ow.winName $target)) {
             $targetWin = $ow.win
             $mode = "independent_window"
+            $bfTitle = $ow.info.title
+            $bfCount = $ow.info.count
             break
         }
     }
     if ($null -eq $targetWin -and $null -ne $ctx.mainWin -and $null -ne $ctx.mainInfo -and (Match-GroupName $ctx.mainInfo.title $target)) {
         $targetWin = $ctx.mainWin
         $mode = "main_window"
+        $bfTitle = $ctx.mainInfo.title
+        $bfCount = $ctx.mainInfo.count
     }
     if ($null -eq $targetWin) {
         [Console]::Out.WriteLine((([ordered]@{ ok = $false; error = "window_not_open"; messages = @() }) | ConvertTo-Json -Compress))
@@ -1215,7 +1298,7 @@ if ($BackfillGroupB64) {
     }
 
     $stitched = New-Object System.Collections.ArrayList
-    $frame0 = Read-MessageList $targetWin $MediaDir
+    $frame0 = Read-MessageList $targetWin $MediaDir $bfTitle $bfCount
     Prepend-FrameChrono $stitched $frame0
     $prevSig = Frame-Signature $frame0
     $reachedCutoff = Frame-ReachedCutoff $frame0 $cutoff
@@ -1231,12 +1314,12 @@ if ($BackfillGroupB64) {
         Start-Sleep -Milliseconds 200
         $stepsDone++
 
-        $frame = Read-MessageList $targetWin $MediaDir
+        $frame = Read-MessageList $targetWin $MediaDir $bfTitle $bfCount
         $sig = Frame-Signature $frame
         if ($sig -eq $prevSig) {
             # WeChat may be lazily loading the next history page from SQLite; wait briefly and re-read
             Start-Sleep -Milliseconds 320
-            $frame = Read-MessageList $targetWin $MediaDir
+            $frame = Read-MessageList $targetWin $MediaDir $bfTitle $bfCount
             $sig = Frame-Signature $frame
         }
         if ($sig -eq $prevSig) {
@@ -1274,6 +1357,8 @@ if ($BackfillGroupB64) {
         ok             = $true
         ts             = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
         mode           = $mode
+        window_title   = $bfTitle
+        member_count   = $bfCount
         range          = $BackfillRange
         steps          = $stepsDone
         reached_cutoff = $reachedCutoff

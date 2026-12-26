@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>微信群 AI 助手</title>
+  <link rel="icon" type="image/png" href="/app_icon.png" />
   <style>
     :root {
       --bg: #F5F5F7;
@@ -71,14 +72,60 @@
     /* Layout Shell */
     .app-shell {
       display: grid;
-      grid-template-columns: 252px minmax(0, 1fr) 0px;
+      grid-template-columns: 256px minmax(0, 1fr) 0px;
       height: 100vh;
-      width: 100vw;
+      width: 100%;
+      overflow: hidden;
       transition: grid-template-columns 0.2s ease;
     }
-    .app-shell.show-feed { grid-template-columns: 252px minmax(0, 1fr) 320px; }
+    .app-shell.show-feed { grid-template-columns: 256px minmax(0, 1fr) 316px; }
 
-    /* Left Sidebar (Single Dimension: Groups) */
+    /* Global Workspace Nav inside Left Sidebar */
+    .nav-menu {
+      padding: 10px 10px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-item {
+      border: none;
+      background: transparent;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-2);
+      cursor: pointer;
+      transition: background 0.14s, color 0.14s;
+      text-align: left;
+    }
+    .nav-item:hover { background: rgba(0, 0, 0, 0.045); color: var(--text); }
+    .nav-item.active {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+    .nav-item-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .nav-ico { width: 18px; text-align: center; font-size: 13.5px; flex-shrink: 0; }
+    .nav-badge {
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.06);
+      color: var(--text-2);
+    }
+    .nav-badge.alert { background: var(--blue); color: #FFF; }
+
+    /* Left Sidebar (Global Nav + Monitored Groups) */
     .sidebar {
       background: var(--bg);
       border-right: 1px solid var(--border);
@@ -98,15 +145,11 @@
     .brand-logo {
       width: 28px;
       height: 28px;
-      border-radius: 8px;
-      background: linear-gradient(145deg, #1D1D1F, #3A3A3C);
-      color: #FFF;
       display: grid;
       place-items: center;
-      font-size: 13px;
-      font-weight: 700;
       flex-shrink: 0;
     }
+    .brand-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .brand-name { font-size: 14.5px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
     .wx-badge {
       display: inline-flex;
@@ -210,6 +253,7 @@
       font-size: 12px;
     }
     .group-item:hover .tiny-icon { display: grid; }
+    .group-item:hover .count-pill { display: none; }
     .tiny-icon:hover { background: rgba(0, 0, 0, 0.07); color: var(--text); }
     .tiny-icon.del:hover { color: var(--red); background: var(--red-soft); }
 
@@ -264,13 +308,13 @@
       height: 56px;
       padding: 0 20px;
       border-bottom: 1px solid var(--border);
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      display: flex;
       align-items: center;
-      gap: 12px;
+      justify-content: space-between;
+      gap: 14px;
       flex-shrink: 0;
     }
-    .header-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
     .header-left h1 {
       font-size: 15.5px;
       font-weight: 600;
@@ -278,7 +322,10 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
     }
+    .status-pop-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
+    .pop-menu button.is-current { color: var(--blue); font-weight: 600; background: var(--blue-soft); }
     .status-chip {
       position: relative;
       display: inline-flex;
@@ -390,24 +437,24 @@
 
     .dock-guide-pop {
       position: absolute;
-      top: 44px;
+      top: 46px;
       right: 0;
-      width: 286px;
+      width: 300px;
       background: rgba(255, 255, 255, 0.98);
       backdrop-filter: blur(16px);
       border: 1px solid var(--border-strong);
       border-radius: 16px;
       padding: 15px;
       box-shadow: 0 18px 46px rgba(0, 0, 0, 0.16);
-      z-index: 70;
+      z-index: 82;
       display: none;
     }
     .dock-guide-pop.open { display: block; animation: fadeSlide 0.18s ease; }
     @keyframes fadeSlide { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 
-    /* Pure CSS animated double-click -> popout -> sink diagram */
+    /* Pure CSS animated double-click -> popout -> stealth cloak diagram (zero self-clipping) */
     .dock-anim {
-      height: 74px;
+      height: 76px;
       border-radius: 11px;
       background: var(--bg);
       border: 1px solid var(--border);
@@ -417,9 +464,9 @@
     }
     .da-wx {
       position: absolute;
-      left: 14px;
-      top: 12px;
-      width: 96px;
+      left: 10px;
+      top: 13px;
+      width: 80px;
       height: 50px;
       border-radius: 7px;
       background: #FFF;
@@ -430,7 +477,7 @@
     .da-row.hi { background: var(--blue-soft); border: 1px solid rgba(0, 113, 227, 0.35); position: relative; }
     .da-pulse {
       position: absolute;
-      right: 6px;
+      right: 5px;
       top: -4px;
       width: 14px;
       height: 14px;
@@ -440,9 +487,9 @@
     }
     .da-work {
       position: absolute;
-      right: 16px;
-      top: 12px;
-      width: 108px;
+      right: 10px;
+      top: 13px;
+      width: 88px;
       height: 50px;
       border-radius: 7px;
       background: #FFF;
@@ -456,9 +503,9 @@
     }
     .da-pop {
       position: absolute;
-      left: 88px;
+      left: 98px;
       top: 18px;
-      width: 78px;
+      width: 72px;
       height: 40px;
       border-radius: 7px;
       background: #E8F5EF;
@@ -477,10 +524,10 @@
       38%, 100% { transform: scale(1.6); opacity: 0; }
     }
     @keyframes daSink {
-      0%, 30% { opacity: 0; transform: translate(-24px, 0) scale(0.8); z-index: 4; }
-      48% { opacity: 1; transform: translate(18px, -4px) scale(1); z-index: 4; }
-      72% { opacity: 0.92; transform: translate(58px, 6px) scale(0.92); z-index: 1; }
-      92%, 100% { opacity: 0.55; transform: translate(62px, 8px) scale(0.9); z-index: 1; }
+      0%, 28% { opacity: 0; transform: translate(-18px, 0) scale(0.84); }
+      46% { opacity: 1; transform: translate(0, 0) scale(1); }
+      72% { opacity: 0.92; transform: translate(0, 0) scale(0.96); }
+      88%, 100% { opacity: 0.25; transform: translate(12px, -4px) scale(0.84); }
     }
     .dock-guide-steps { font-size: 12.5px; line-height: 1.6; color: var(--text); margin-bottom: 10px; }
     .dock-guide-steps div { margin-bottom: 4px; }
@@ -672,6 +719,8 @@
       user-select: none;
     }
     .agent-trace summary::-webkit-details-marker { display: none; }
+    .agent-trace[open] .trace-closed-lbl { display: none; }
+    .agent-trace:not([open]) .trace-open-lbl { display: none; }
     .agent-steps-list {
       padding: 4px 12px 10px;
       border-top: 1px solid rgba(88, 86, 214, 0.12);
@@ -735,6 +784,7 @@
       white-space: nowrap;
     }
     .md-table td { padding: 8px 13px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .md-table td.nowrap-cell { white-space: nowrap; }
     .md-table tbody tr:last-child td { border-bottom: none; }
     .md-table tbody tr:hover td { background: rgba(0, 113, 227, 0.025); }
     .md-table tbody tr.sum-row td { background: #F2F6FC; font-weight: 600; border-top: 1px solid var(--border-strong); }
@@ -742,6 +792,7 @@
 
     .st-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
     .st-sale { background: #E8F3FF; color: #0071E3; }
+    .st-warn { background: var(--amber-soft); color: #8A5300; }
     .st-drop { background: #FFF1F0; color: #D93025; }
     .st-sold { background: #F2F2F7; color: #86868B; }
     .st-done { background: var(--green-soft); color: #166534; }
@@ -890,12 +941,20 @@
       cursor: pointer;
     }
     .attach-btn:hover { border-color: var(--blue); color: var(--blue); }
+    select::-ms-expand { display: none; }
+    select::picker-icon { display: none; }
     .scope-select {
+      appearance: none;
+      -webkit-appearance: none;
+      -moz-appearance: none;
       height: 30px;
       border: 1px solid var(--border);
-      background: #FFF;
+      background-color: #FFF;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75l3.5-3.5' stroke='%236E6E73' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
       border-radius: 8px;
-      padding: 0 8px;
+      padding: 0 26px 0 10px;
       font-size: 12px;
       font-weight: 500;
       color: var(--text);
@@ -1115,6 +1174,118 @@
     .modal h2 { font-size: 17px; font-weight: 600; margin-bottom: 14px; }
     .modal-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
     .modal-head-row h2 { margin-bottom: 0; }
+    .modal-head-actions { display: inline-flex; align-items: center; gap: 8px; }
+    .modal-close {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-3);
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 0.14s, color 0.14s;
+    }
+    .modal-close:hover { background: var(--bg); color: var(--text); }
+
+    /* Time chips & Reply Copilot Cards */
+    .time-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
+    .time-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-size: 12.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .time-chip button { border: none; background: transparent; color: var(--blue); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; }
+    .time-add-wrap { display: inline-flex; align-items: center; gap: 5px; }
+    .time-add-wrap input[type="time"] { height: 30px; width: 106px; padding: 0 8px; font-size: 12.5px; border-radius: 8px; }
+
+    .reply-section-head {
+      max-width: 920px;
+      margin: 0 auto 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .reply-section-title { font-size: 13px; font-weight: 600; color: var(--text-2); display: inline-flex; align-items: center; gap: 7px; }
+    .draft-card {
+      border: 1.5px solid rgba(0, 113, 227, 0.25);
+      border-radius: 15px;
+      background: #FFF;
+      padding: 15px 17px;
+      box-shadow: 0 4px 16px rgba(0, 113, 227, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .draft-card.is-auto { border-color: rgba(255, 159, 10, 0.45); box-shadow: 0 4px 16px rgba(255, 159, 10, 0.08); }
+    .draft-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .draft-trigger {
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: var(--bg);
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.5;
+    }
+    .draft-textarea {
+      width: 100%;
+      border-radius: 11px;
+      border: 1px solid var(--border-strong);
+      padding: 10px 12px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      font-family: inherit;
+      color: var(--text);
+      background: var(--surface-soft);
+      resize: vertical;
+      min-height: 68px;
+      outline: none;
+    }
+    .draft-textarea:focus { border-color: var(--blue); background: #FFF; box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.1); }
+    .draft-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .draft-acts { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .kw-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--text-2);
+      font-size: 11.5px;
+      margin-right: 4px;
+    }
+    .sort-hint { font-size: 11px; color: var(--text-3); margin-left: 3px; font-weight: 400; }
+    .sort-hint.active { color: var(--blue); font-weight: 700; }
+
+    /* Responsive overlay drawer below 1280px so 1024x720 NEVER overflows horizontally */
+    @media (max-width: 1279px) {
+      .app-shell.show-feed { grid-template-columns: 256px minmax(0, 1fr) 0px; }
+      .feed-pane {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(320px, 100%);
+        z-index: 75;
+        transform: translateX(100%);
+        transition: transform 0.2s ease;
+        box-shadow: -10px 0 34px rgba(0, 0, 0, 0.14);
+      }
+      .app-shell.show-feed .feed-pane { transform: translateX(0); }
+    }
+    @media (max-width: 960px) {
+      .tpl-grid, .provider-grid { grid-template-columns: repeat(2, 1fr); }
+    }
     .current-api-badge { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--bg); color: var(--text-2); }
     .current-api-badge.ready { background: var(--green-soft); color: #166534; }
 
@@ -1129,16 +1300,597 @@
       font-size: 13.5px;
       font-family: inherit;
       color: var(--text);
-      background: #FFF;
+      background-color: #FFF;
       outline: none;
     }
     .field input, .field select { height: 38px; padding: 0 12px; }
+    .field select {
+      appearance: none;
+      -webkit-appearance: none;
+      -moz-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75l3.5-3.5' stroke='%236E6E73' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 11px center;
+      padding-right: 30px !important;
+      cursor: pointer;
+    }
     .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.11); }
 
     .model-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
     .model-chip { border: 1px solid var(--border-strong); background: var(--surface-soft); color: var(--text-2); font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
     .model-chip:hover { border-color: var(--blue); color: var(--blue); }
     .model-chip.active { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 500; }
+
+    /* Multi-Group Chip Picker */
+    .group-picker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-soft);
+      max-height: 128px;
+      overflow-y: auto;
+    }
+    .gp-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px 5px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: #FFF;
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s;
+      max-width: 100%;
+    }
+    .gp-chip:hover { border-color: var(--blue); color: var(--blue); }
+    .gp-chip.selected { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
+    .gp-check {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 1.5px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .gp-chip.selected .gp-check { background: var(--blue); border-color: var(--blue); color: #FFF; }
+    .gp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 185px; }
+    .gp-actions { display: inline-flex; align-items: center; gap: 9px; font-size: 11.5px; font-weight: 500; }
+    .gp-actions button { border: none; background: transparent; color: var(--blue); cursor: pointer; font-size: 11.5px; padding: 0; font-weight: 500; }
+    .gp-actions button:hover { text-decoration: underline; }
+    .gp-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+    /* WeCom-Grade Smart Bot Builder + Live Sandbox Modal */
+    .modal.bot-modal {
+      width: min(960px, 95vw);
+      height: min(86vh, 760px);
+      max-height: 92vh;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .bot-modal-head {
+      padding: 14px 20px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex-shrink: 0;
+      background: #FFF;
+    }
+    .bot-head-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .bot-modal-head h2 { margin: 0; font-size: 16.5px; white-space: nowrap; }
+    .bot-tpl-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .bot-tpl-label { font-size: 11.5px; color: var(--text-3); margin-right: 2px; white-space: nowrap; }
+    .bot-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.32fr) minmax(305px, 0.92fr);
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .bot-left-col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .bot-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 20px;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .bot-tab {
+      border: none;
+      background: transparent;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s;
+      white-space: nowrap;
+    }
+    .bot-tab:hover { color: var(--text); background: rgba(0, 0, 0, 0.04); }
+    .bot-tab.active {
+      background: #FFF;
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .bot-tab-cnt {
+      font-size: 10.5px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--text-2);
+      font-variant-numeric: tabular-nums;
+    }
+    .bot-tab.active .bot-tab-cnt { background: var(--blue-soft); color: var(--blue); }
+    .bot-form-pane {
+      padding: 15px 20px 20px;
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+    }
+    .bot-tab-panel { display: none; flex-direction: column; gap: 13px; animation: viewIn 0.14s ease; }
+    .bot-tab-panel.active { display: flex; }
+    .bot-sec {
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 13px 15px;
+      background: #FFF;
+    }
+    .bot-sec-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .bot-sec-title-left { display: inline-flex; align-items: center; gap: 6px; }
+    .bot-sec-sub { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
+
+    /* Contextual ? Help Micro-Tooltip (Apple-style zero clutter) */
+    .help-tip {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-soft);
+      color: var(--text-3);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: help;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .help-tip:hover, .help-tip:focus { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); outline: none; }
+    .help-tip-pop {
+      position: absolute;
+      left: 50%;
+      top: calc(100% + 7px);
+      transform: translateX(-50%);
+      width: 232px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: rgba(29, 29, 31, 0.94);
+      color: #F5F5F7;
+      font-size: 11.5px;
+      font-weight: 400;
+      line-height: 1.5;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+      z-index: 140;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.14s ease;
+      text-align: left;
+      white-space: normal;
+    }
+    .help-tip:hover .help-tip-pop, .help-tip:focus .help-tip-pop { opacity: 1; visibility: visible; }
+    .help-tip.align-left .help-tip-pop { left: 0; transform: none; }
+
+    /* Dynamic 1-line plain-Chinese option descriptor */
+    .opt-desc {
+      margin-top: 7px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-2);
+    }
+
+    /* Unit-Suffix Custom Numeric Input + Quick Presets */
+    .num-unit {
+      display: flex;
+      align-items: center;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      background: #FFF;
+      height: 36px;
+      overflow: hidden;
+      transition: border-color 0.14s, box-shadow 0.14s;
+    }
+    .num-unit:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.11); }
+    .num-unit input[type="number"] {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      border: none;
+      background: transparent;
+      padding: 0 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      outline: none;
+      box-shadow: none;
+    }
+    .num-unit-suffix {
+      padding: 0 11px;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-2);
+      background: var(--surface-soft);
+      border-left: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .preset-chip {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text-2);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.12s;
+      font-variant-numeric: tabular-nums;
+    }
+    .preset-chip:hover { border-color: var(--blue); color: var(--blue); }
+    .preset-chip.active { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
+
+    /* Drag & Drop Knowledge Dropzone */
+    .kb-dropzone {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 11px;
+      padding: 13px 14px;
+      background: var(--surface-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .kb-dropzone:hover, .kb-dropzone.drag-over {
+      border-color: var(--blue);
+      background: var(--blue-soft);
+    }
+    .kb-drop-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .kb-drop-sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
+
+    /* Collapsible Advanced Rules inside Tab 1 */
+    details.bot-adv {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 9px 13px;
+      background: var(--surface-soft);
+    }
+    details.bot-adv summary {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-2);
+      cursor: pointer;
+      user-select: none;
+    }
+    details.bot-adv[open] summary { margin-bottom: 10px; color: var(--text); }
+
+    /* Readiness Checklist Pills in Footer */
+    .ready-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .ready-pill {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text-2);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.13s;
+    }
+    .ready-pill:hover { border-color: var(--blue); color: var(--blue); }
+    .ready-pill.ok { background: var(--green-soft); border-color: rgba(52, 199, 89, 0.3); color: #166534; }
+    .ready-pill.warn { background: var(--amber-soft); border-color: rgba(255, 159, 10, 0.35); color: #8A5300; font-weight: 600; }
+
+    /* Sandbox Sync Strip */
+    .sandbox-sync-bar {
+      padding: 6px 14px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sandbox-retest {
+      border: none;
+      background: transparent;
+      color: var(--blue);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+      white-space: nowrap;
+    }
+    .sandbox-retest.show { display: inline; }
+    .sandbox-retest:hover { text-decoration: underline; }
+    .avatar-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .av-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface-soft);
+      font-size: 17px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: all 0.13s;
+    }
+    .av-btn:hover { border-color: var(--blue); background: #FFF; }
+    .av-btn.active { border-color: var(--blue); background: var(--blue-soft); box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.14); }
+    .bot-card-av {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-size: 19px;
+      flex-shrink: 0;
+    }
+    .kb-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-soft);
+      padding: 9px 11px;
+      margin-bottom: 10px;
+    }
+    .kb-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .kb-list { display: flex; flex-direction: column; gap: 6px; }
+    .kb-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: #FFF;
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+    .kb-row.bound { border-color: rgba(0, 113, 227, 0.35); background: #F7FBFF; }
+    .kb-row-left { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1; cursor: pointer; }
+    .kb-row-left input[type="checkbox"] { margin-top: 3px; accent-color: var(--blue); flex-shrink: 0; }
+    .kb-row-title { font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kb-row-meta { font-size: 11px; color: var(--text-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kb-row-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .kb-icon-btn {
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-3);
+      cursor: pointer;
+      font-size: 12px;
+      display: grid;
+      place-items: center;
+    }
+    .kb-icon-btn:hover { background: var(--bg); color: var(--text); }
+    .kb-icon-btn.del:hover { background: var(--red-soft); color: var(--red); }
+    .qa-editor-box {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px;
+      margin-bottom: 8px;
+      border-radius: 9px;
+      background: #FFF;
+      border: 1px solid rgba(0, 113, 227, 0.28);
+    }
+    .qa-editor-box.open { display: flex; }
+    .qa-editor-box input, .qa-editor-box textarea {
+      width: 100%;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    .qa-editor-box input:focus, .qa-editor-box textarea:focus { border-color: var(--blue); }
+    .check-inline, .field label.check-inline {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 400;
+      color: var(--text);
+      margin-bottom: 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-inline input[type="checkbox"], .field label.check-inline input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      min-width: 15px;
+      padding: 0;
+      margin: 0;
+      flex: 0 0 auto;
+      accent-color: var(--blue);
+      box-shadow: none;
+    }
+    .trig-seg-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+    .trig-pill {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-soft);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.13s;
+    }
+    .trig-pill:hover { border-color: var(--blue); color: var(--blue); }
+    .trig-pill.active { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 600; }
+    .cite-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .cite-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: var(--indigo-soft);
+      color: var(--indigo);
+      font-weight: 500;
+    }
+    .cite-chip.qa { background: var(--green-soft); color: #166534; }
+    .cite-chip.ledger { background: var(--blue-soft); color: var(--blue); }
+
+    /* Live Sandbox Right Pane */
+    .sandbox-pane {
+      background: var(--surface-soft);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .sandbox-head {
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--border);
+      background: #FFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sandbox-bot-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .sandbox-bot-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sandbox-stream {
+      flex: 1;
+      overflow-y: auto;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .sb-user {
+      align-self: flex-end;
+      max-width: 88%;
+      background: var(--blue);
+      color: #FFF;
+      padding: 8px 12px;
+      border-radius: 13px 13px 3px 13px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .sb-bot {
+      align-self: flex-start;
+      width: 100%;
+      background: #FFF;
+      border: 1px solid var(--border);
+      border-radius: 13px 13px 13px 3px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sb-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+    .sb-reason { font-size: 11.5px; color: var(--text-2); background: var(--bg); padding: 5px 8px; border-radius: 7px; }
+    .sb-reply { white-space: pre-wrap; color: var(--text); font-size: 13px; }
+    .sandbox-foot {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      background: #FFF;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+    .sandbox-input-row { display: flex; gap: 7px; }
+    .sandbox-input-row input {
+      flex: 1;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      padding: 0 10px;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .sandbox-input-row input:focus { border-color: var(--blue); }
+    .bot-modal-foot {
+      padding: 12px 22px;
+      border-top: 1px solid var(--border);
+      background: #FFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .tpl-grid.bot-tpl-grid { grid-template-columns: repeat(2, 1fr); }
+    @media (max-width: 860px) {
+      .bot-split { grid-template-columns: 1fr; overflow-y: auto; }
+      .sandbox-pane { border-left: none; border-top: 1px solid var(--border); min-height: 280px; }
+      .tpl-grid.bot-tpl-grid { grid-template-columns: 1fr; }
+    }
 
     .setting-row {
       display: flex;
@@ -1178,12 +1930,6 @@
     details.fold-box { margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--surface-soft); }
     details.fold-box summary { font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none; font-weight: 500; }
     details.fold-box[open] summary { margin-bottom: 10px; color: var(--text); }
-
-    @media (max-width: 960px) {
-      .tpl-grid, .provider-grid { grid-template-columns: repeat(2, 1fr); }
-      .main-header { grid-template-columns: 1fr auto; }
-      .header-right { display: none; }
-    }
   </style>
 </head>
 <body>
@@ -1196,7 +1942,7 @@
     <aside class="sidebar">
       <div class="sidebar-head">
         <div class="brand">
-          <div class="brand-logo">AI</div>
+          <div class="brand-logo"><img src="/app_icon.png" alt="微信群 AI 助手" /></div>
           <span class="brand-name">微信群 AI 助手</span>
         </div>
         <div class="wx-badge" id="wxGlobalBadge">
@@ -1204,6 +1950,21 @@
           <span id="wxGlobalText">检测中</span>
         </div>
       </div>
+
+      <nav class="nav-menu" id="globalNav" style="display:none">
+        <button type="button" class="nav-item" data-view="replies">
+          <span class="nav-item-left"><span class="nav-ico">🤖</span><span>智能机器人</span></span>
+          <span class="nav-badge" id="navReplyBadge" style="display:none">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="schedules">
+          <span class="nav-item-left"><span class="nav-ico">⏱</span><span>定时任务</span></span>
+          <span class="nav-badge" id="navSchedBadge" style="display:none">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="ledgers">
+          <span class="nav-item-left"><span class="nav-ico">📊</span><span>数据台账</span></span>
+          <span class="nav-badge" id="navLedgerBadge" style="display:none">0</span>
+        </button>
+      </nav>
 
       <div class="sidebar-section-head">
         <span>我的微信群</span>
@@ -1236,7 +1997,7 @@
       <header class="main-header">
         <div class="header-left">
           <h1 id="activeGroupName">微信群 AI 助手</h1>
-          <div style="position:relative">
+          <div class="status-pop-wrap">
             <button type="button" class="status-chip" id="activeGroupStatus" style="display:none">
               <span class="dot" id="activeGroupDot"></span>
               <span id="activeGroupModeText"></span>
@@ -1251,12 +2012,6 @@
           </div>
         </div>
 
-        <div class="view-tabs" id="viewTabs" style="display:none">
-          <button type="button" class="view-tab active" data-view="chat">对话</button>
-          <button type="button" class="view-tab" data-view="schedules">定时任务 <span class="tab-cnt" id="schedTabCnt"></span></button>
-          <button type="button" class="view-tab" data-view="ledgers">台账 <span class="tab-cnt" id="ledgerTabCnt"></span></button>
-        </div>
-
         <div class="header-right" id="headerRight">
           <div class="status-pop-wrap" id="backfillWrap" style="display:none">
             <button type="button" class="btn" id="backfillTopBtn">补录历史 ▾</button>
@@ -1269,6 +2024,9 @@
           <button type="button" class="btn stealth-btn" id="dockStealthBtn" style="display:none">后台藏身</button>
           <button type="button" class="btn" id="toggleFeedBtn" style="display:none">原记录</button>
           <button type="button" class="btn" id="clearChatBtn" style="display:none">清空</button>
+          <button type="button" class="btn" id="toggleAutoReplyPauseBtn" style="display:none">暂停自动发</button>
+          <button type="button" class="btn" id="newDailyMsgTopBtn" style="display:none">+ 每日定时发消息</button>
+          <button type="button" class="btn primary" id="newReplyRuleTopBtn" style="display:none">+ 创建机器人</button>
           <button type="button" class="btn primary" id="newScheduleTopBtn" style="display:none">+ 新建定时任务</button>
           <button type="button" class="btn primary" id="exportLedgerTopBtn" style="display:none">导出 Excel</button>
 
@@ -1383,7 +2141,12 @@
         </div>
       </section>
 
-      <!-- View 2: Scheduled Tasks -->
+      <!-- View 2: Smart Reply Copilot & Guarded Auto-Reply Radar -->
+      <section class="view-panel" id="viewReplies">
+        <div class="page-scroll" id="repliesBody"></div>
+      </section>
+
+      <!-- View 3: Scheduled Tasks -->
       <section class="view-panel" id="viewSchedules">
         <div class="page-scroll" id="schedulesBody"></div>
       </section>
@@ -1410,9 +2173,12 @@
           <div class="feed-title">群聊原记录</div>
           <div class="feed-sub" id="feedSubText">等待同步</div>
         </div>
-        <div class="seg" id="feedSeg">
-          <button class="active" data-mode="today">今天</button>
-          <button data-mode="all">全部</button>
+        <div style="display:flex;align-items:center;gap:6px">
+          <div class="seg" id="feedSeg">
+            <button class="active" data-mode="today">今天</button>
+            <button data-mode="all">全部</button>
+          </div>
+          <button type="button" class="modal-close" id="closeFeedBtn" title="收起原记录">×</button>
         </div>
       </div>
       <div class="feed-list" id="feedList"></div>
@@ -1422,7 +2188,10 @@
   <!-- Add / Edit Group Modal -->
   <div class="modal-mask" id="groupModal">
     <div class="modal">
-      <h2 id="groupModalTitle">添加微信群</h2>
+      <div class="modal-head-row">
+        <h2 id="groupModalTitle">添加微信群</h2>
+        <button type="button" class="modal-close" data-close-modal="groupModal" aria-label="关闭">×</button>
+      </div>
       <input type="hidden" id="editGroupId" />
       <div class="field">
         <label>
@@ -1454,9 +2223,12 @@
     <div class="modal">
       <div class="modal-head-row">
         <h2>设置</h2>
-        <div class="protocol-seg" id="settingsTabSeg">
-          <button type="button" class="active" data-stab="ai">AI 引擎</button>
-          <button type="button" data-stab="general">通用与后台</button>
+        <div class="modal-head-actions">
+          <div class="protocol-seg" id="settingsTabSeg">
+            <button type="button" class="active" data-stab="ai">AI 引擎</button>
+            <button type="button" data-stab="general">通用与后台</button>
+          </div>
+          <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="关闭">×</button>
         </div>
       </div>
 
@@ -1482,7 +2254,7 @@
           <button class="btn" id="testLlmBtn">测试连接</button>
           <div class="modal-foot-right">
             <button class="btn" id="closeSettingsBtn">取消</button>
-            <button class="btn primary" id="saveLlmBtn">保存配置</button>
+            <button class="btn primary" id="saveLlmBtn">保存设置</button>
           </div>
         </div>
       </div>
@@ -1541,7 +2313,10 @@
   <!-- Create / Edit Scheduled Task Modal -->
   <div class="modal-mask" id="scheduleModal">
     <div class="modal">
-      <h2 id="schedModalTitle">新建定时任务</h2>
+      <div class="modal-head-row">
+        <h2 id="schedModalTitle">新建定时任务</h2>
+        <button type="button" class="modal-close" data-close-modal="scheduleModal" aria-label="关闭">×</button>
+      </div>
       <input type="hidden" id="editSchedId" />
 
       <div class="field">
@@ -1549,15 +2324,21 @@
         <div class="model-chips" id="schedTplChips" style="margin-top:0"></div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <div class="field">
-          <label for="schedGroupSelect">目标微信群</label>
-          <select id="schedGroupSelect"></select>
-        </div>
-        <div class="field">
-          <label for="schedNameInput">任务名称</label>
-          <input id="schedNameInput" type="text" placeholder="如：二手闲置每日收集" />
-        </div>
+      <div class="field">
+        <label for="schedNameInput">任务名称</label>
+        <input id="schedNameInput" type="text" placeholder="如：每日群聊晚间总结 / 每日早安提醒" />
+      </div>
+
+      <div class="field">
+        <label>
+          <span>目标微信群（可多选，支持多群群发）</span>
+          <span class="gp-actions">
+            <span class="gp-count" id="schedGroupCount">已选 0 个</span>
+            <button type="button" data-gp-all="sched">全选</button>
+            <button type="button" data-gp-clear="sched">清空</button>
+          </span>
+        </label>
+        <div class="group-picker" id="schedGroupPicker"></div>
       </div>
 
       <div class="field">
@@ -1568,7 +2349,13 @@
             <button type="button" data-skind="weekly">每周</button>
             <button type="button" data-skind="interval">每几小时</button>
           </div>
-          <input id="schedTimesInput" type="text" style="width:140px;flex:1" value="12:30, 21:00" placeholder="如 12:30, 21:00" />
+          <div class="time-chip-row" id="schedTimeChipsWrap">
+            <div id="schedTimeChips" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+            <div class="time-add-wrap">
+              <input id="schedTimePicker" type="time" value="21:00" />
+              <button type="button" class="btn" id="addSchedTimeBtn" style="height:30px;padding:0 9px">+ 添加</button>
+            </div>
+          </div>
           <select id="schedHoursSelect" style="width:130px;display:none">
             <option value="1">每 1 小时</option>
             <option value="2">每 2 小时</option>
@@ -1588,18 +2375,36 @@
         </div>
       </div>
 
-      <div class="field">
-        <label for="schedRangeSelect">每次读取聊天范围</label>
-        <select id="schedRangeSelect">
-          <option value="today">今天</option>
-          <option value="2days">昨今两天</option>
-          <option value="3days">近 3 天</option>
-          <option value="week">本周</option>
-        </select>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label><span>内容来源</span></label>
+          <div class="protocol-seg" id="schedContentModeSeg">
+            <button type="button" class="active" data-scmode="ai">AI 分析生成</button>
+            <button type="button" data-scmode="fixed">固定文案直发</button>
+          </div>
+        </div>
+        <div class="field" id="schedRangeField">
+          <label for="schedRangeSelect">每次读取聊天范围</label>
+          <select id="schedRangeSelect">
+            <option value="today">今天</option>
+            <option value="2days">昨今两天</option>
+            <option value="3days">近 3 天</option>
+            <option value="week">本周</option>
+          </select>
+        </div>
       </div>
 
       <div class="field">
-        <label for="schedPromptInput">AI 整理要求（由深度思考 Agent 自动执行并更新台账）</label>
+        <label><span>完成后发送到微信群</span></label>
+        <div class="protocol-seg" id="schedDeliverySeg">
+          <button type="button" class="active" data-sdel="none">仅本地留存</button>
+          <button type="button" data-sdel="draft">生成草稿待确认</button>
+          <button type="button" data-sdel="auto_send">10秒倒计时自动发</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="schedPromptInput" id="schedPromptLabel">AI 整理要求（由深度思考 Agent 自动执行并更新台账）</label>
         <textarea id="schedPromptInput" rows="4" placeholder="描述你想让 AI 收集什么、按哪些列制表…"></textarea>
       </div>
 
@@ -1608,6 +2413,309 @@
         <div class="modal-foot-right">
           <button class="btn" id="closeSchedModalBtn">取消</button>
           <button class="btn primary" id="saveSchedBtn">保存并开启</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Send-to-WeChat Preview & Format Modal -->
+  <div class="modal-mask" id="sendWechatModal">
+    <div class="modal">
+      <div class="modal-head-row">
+        <h2>发送到微信群</h2>
+        <button type="button" class="modal-close" data-close-modal="sendWechatModal" aria-label="关闭">×</button>
+      </div>
+      <div class="field">
+        <label>
+          <span>目标微信群（可多选，逐群核验窗口标题）</span>
+          <span class="gp-actions">
+            <span class="gp-count" id="sendGroupCount">已选 0 个</span>
+            <button type="button" data-gp-all="send">全选</button>
+            <button type="button" data-gp-clear="send">清空</button>
+          </span>
+        </label>
+        <div class="group-picker" id="sendGroupPicker"></div>
+      </div>
+      <div class="field">
+        <label>
+          <span>微信口吻风格</span>
+          <span id="sendWechatCharCount" style="font-size:11.5px;color:var(--text-3);font-variant-numeric:tabular-nums">0 字</span>
+        </label>
+        <div class="model-chips" id="sendToneChips" style="margin-top:0">
+          <button type="button" class="model-chip active" data-send-tone="human">✨ 真人自然口吻</button>
+          <button type="button" class="model-chip" data-send-tone="clean">原文纯文本</button>
+          <button type="button" class="model-chip" data-send-tone="short">精简 3 行</button>
+          <button type="button" class="model-chip" data-send-tone="table_list">序号清单</button>
+          <button type="button" class="model-chip" data-send-tone="formal">正式通知</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="sendWechatText">
+          <span>待发送正文（可直接修改）</span>
+          <span id="sendToneStatus" style="font-size:11.5px;color:var(--blue)"></span>
+        </label>
+        <textarea id="sendWechatText" rows="7" placeholder="输入或编辑准备发到微信群的消息…"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="sendWechatCopyBtn">复制纯文本</button>
+        <div class="modal-foot-right">
+          <button type="button" class="btn primary" id="sendWechatFillBtn">填入微信框（推荐）</button>
+          <button type="button" class="btn stealth-btn" id="sendWechatDirectBtn">确认直接发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Smart Bot Modal (3-Tab Apple/WeCom Studio + Shared KB + Live Sandbox) -->
+  <div class="modal-mask" id="replyRuleModal">
+    <div class="modal bot-modal">
+      <div class="bot-modal-head">
+        <div class="bot-head-top">
+          <h2 id="replyRuleModalTitle">创建智能机器人</h2>
+          <button type="button" class="modal-close" data-close-modal="replyRuleModal" aria-label="关闭">×</button>
+        </div>
+        <div class="bot-tpl-strip">
+          <span class="bot-tpl-label">快速套用模板：</span>
+          <div class="model-chips" id="replyTplChips" style="margin-top:0"></div>
+        </div>
+      </div>
+      <input type="hidden" id="editReplyRuleId" />
+      <input type="file" id="kbDocPicker" hidden multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json" />
+
+      <div class="bot-split">
+        <!-- Left Column: Clean 3-Tab Switcher (zero 900px scroll black hole) -->
+        <div class="bot-left-col">
+          <div class="bot-tabs" id="botTabBar">
+            <button type="button" class="bot-tab active" data-bot-tab="persona">① 人设与群聊 <span class="bot-tab-cnt" id="tabCntGroups">0群</span></button>
+            <button type="button" class="bot-tab" data-bot-tab="kb">② 知识库 <span class="bot-tab-cnt" id="tabCntKb">0</span></button>
+            <button type="button" class="bot-tab" data-bot-tab="trigger">③ 触发与发送</button>
+          </div>
+
+          <div class="bot-form-pane">
+            <!-- TAB 1: Persona & Target Groups -->
+            <div class="bot-tab-panel active" id="botTabPersona">
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span class="bot-sec-title-left">
+                    <span>身份与角色设定</span>
+                    <span class="help-tip align-left" tabindex="0">?<span class="help-tip-pop">告诉机器人它扮演什么角色、先给结论还是先核对资料；改完可直接在右侧沙盒试口吻。</span></span>
+                  </span>
+                </div>
+                <div class="field" style="margin-bottom:10px">
+                  <div class="avatar-row" id="botAvatarPicker"></div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:10px">
+                  <div class="field" style="margin-bottom:10px">
+                    <label for="replyRuleNameInput">机器人名称</label>
+                    <input id="replyRuleNameInput" type="text" placeholder="如：医疗产品答疑助手" />
+                  </div>
+                  <div class="field" style="margin-bottom:10px">
+                    <label for="botBioInput">一句话简介</label>
+                    <input id="botBioInput" type="text" placeholder="如：依据手册与报价表解答产品与售后咨询" />
+                  </div>
+                </div>
+                <div class="field" style="margin-bottom:10px">
+                  <label for="replyInstructionInput">角色设定（基础提示词）</label>
+                  <textarea id="replyInstructionInput" rows="3" placeholder="描述机器人角色、职责、回答逻辑与语言习惯…"></textarea>
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label><span>回复语气</span></label>
+                  <div class="trig-seg-wrap" id="botToneSeg">
+                    <button type="button" class="trig-pill active" data-btone="natural">自然真人</button>
+                    <button type="button" class="trig-pill" data-btone="professional">专业顾问</button>
+                    <button type="button" class="trig-pill" data-btone="warm">亲切友好</button>
+                    <button type="button" class="trig-pill" data-btone="concise">极简干练</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span>适用微信会话（群聊 / 私聊均可多选）</span>
+                  <span class="gp-actions">
+                    <span class="gp-count" id="replyGroupCount">已选 0 个</span>
+                    <button type="button" data-gp-all="reply">全选</button>
+                    <button type="button" data-gp-clear="reply">清空</button>
+                  </span>
+                </div>
+                <div class="group-picker" id="replyGroupPicker"></div>
+              </div>
+
+              <details class="bot-adv" id="botAdvDetails">
+                <summary>禁答红线（可选，防编造底价 / 参数 / 承诺）</summary>
+                <div class="field" style="margin-bottom:0">
+                  <textarea id="botBoundariesInput" rows="2" placeholder="如：严禁编造注册证号、参数、临床疗效、底价折扣或未确认交期…"></textarea>
+                </div>
+              </details>
+            </div>
+
+            <!-- TAB 2: Shared Local Knowledge Base -->
+            <div class="bot-tab-panel" id="botTabKb">
+              <div class="kb-dropzone" id="kbDropzone">
+                <div>
+                  <div class="kb-drop-title">📎 拖拽文件到此处，或点击上传工作资料</div>
+                  <div class="kb-drop-sub">支持 PDF / Word / Excel / PPT / TXT / MD；入库后所有机器人均可勾选复用</div>
+                </div>
+                <button type="button" class="btn primary" id="kbUploadDocBtn" style="height:30px;padding:0 12px;font-size:12px">+ 上传资料</button>
+              </div>
+
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span class="bot-sec-title-left">
+                    <span>📄 本地文档库</span>
+                    <span class="help-tip" tabindex="0">?<span class="help-tip-pop">资料全机器人共享，勾选即绑定本机器人；更新或删除资料后，所有绑定它的群立即同步生效。</span></span>
+                  </span>
+                  <span class="bot-sec-sub" id="kbDocsBoundSub">已勾选 0 份</span>
+                </div>
+                <div class="kb-list" id="kbDocsList"></div>
+              </div>
+
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span class="bot-sec-title-left">
+                    <span>💡 标准问答对（Q&amp;A）</span>
+                    <span class="help-tip" tabindex="0">?<span class="help-tip-pop">Q&amp;A 命中优先级高于文档切片，最适合报价、质保、自提地址等必须一字不差的高频口径。</span></span>
+                  </span>
+                  <button type="button" class="btn" id="kbToggleAddQaBtn" style="height:26px;padding:0 10px;font-size:12px">+ 添加问答</button>
+                </div>
+                <div class="qa-editor-box" id="kbQaEditor">
+                  <input type="hidden" id="kbEditQaId" />
+                  <input id="kbQaQInput" type="text" placeholder="标准问题，如：彩超整机质保几年？怎么报修？" />
+                  <textarea id="kbQaAInput" rows="2" placeholder="标准回答（机器人将严格按此口径自然回复）…"></textarea>
+                  <div style="display:flex;gap:8px;align-items:center">
+                    <input id="kbQaKwInput" type="text" style="flex:1" placeholder="可选触发词（逗号分隔，如：质保, 保修, 售后）" />
+                    <button type="button" class="btn" id="kbCancelQaBtn" style="height:30px">取消</button>
+                    <button type="button" class="btn primary" id="kbSaveQaBtn" style="height:30px">保存问答</button>
+                  </div>
+                </div>
+                <div class="kb-list" id="kbQasList"></div>
+              </div>
+
+              <div class="bot-sec" style="padding:11px 14px">
+                <label class="check-inline">
+                  <input type="checkbox" id="botUseLedgersChk" checked />
+                  <span><strong>📊 自动关联群「数据台账」</strong><span style="color:var(--text-2);margin-left:4px">实时读取最新报价、库存与接龙表格</span></span>
+                </label>
+              </div>
+            </div>
+
+            <!-- TAB 3: Trigger Mode, Grounding Fallback & Custom Delivery Guards -->
+            <div class="bot-tab-panel" id="botTabTrigger">
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span class="bot-sec-title-left">
+                    <span>触发方式</span>
+                    <span class="help-tip align-left" tabindex="0">?<span class="help-tip-pop">自动忽略你本人发言和系统提示，绝不自问自答。门控模式会先在本地过滤「收到/好的/哈哈/+1」，真问题才调 AI。</span></span>
+                  </span>
+                </div>
+                <div class="trig-seg-wrap" id="replyTrigSeg">
+                  <button type="button" class="trig-pill active" data-rtrig="smart_intent">智能语义门控（推荐）</button>
+                  <button type="button" class="trig-pill" data-rtrig="keywords">关键词 / @触发</button>
+                  <button type="button" class="trig-pill" data-rtrig="full_semantic">全量 AI 语义</button>
+                </div>
+                <div class="opt-desc" id="trigModeDesc"></div>
+                <div class="field" id="replyKeywordsField" style="margin-top:10px;margin-bottom:0">
+                  <label for="replyKeywordsInput" id="replyKeywordsLabel">必触发词 / @称呼（可选，逗号分隔）</label>
+                  <input id="replyKeywordsInput" type="text" placeholder="如：@我, 小贝, 报价, 参数, 质保" />
+                </div>
+              </div>
+
+              <div class="bot-sec">
+                <div class="bot-sec-title"><span>知识库与群聊查无依据时</span></div>
+                <div class="trig-seg-wrap" id="botFallbackSeg">
+                  <button type="button" class="trig-pill active" data-bfall="silent">静默不回复（默认）</button>
+                  <button type="button" class="trig-pill" data-bfall="force_confirm">转人工待确认草稿</button>
+                </div>
+                <div class="opt-desc" id="fallbackModeDesc"></div>
+                <label class="check-inline" style="margin-top:9px">
+                  <input type="checkbox" id="botStrictGroundChk" checked />
+                  <span>严格依据知识库与群聊事实（查无依据绝不编造参数 / 价格）</span>
+                </label>
+              </div>
+
+              <div class="bot-sec">
+                <div class="bot-sec-title">
+                  <span class="bot-sec-title-left">
+                    <span>发送方式与防刷屏护栏</span>
+                    <span class="help-tip align-left" tabindex="0">?<span class="help-tip-pop">冷却：同一群每次回复后至少隔 N 秒再触发（手填 0 表示不限制）；上限：每天自动发送总条数，超限自动降级为人工待确认。</span></span>
+                  </span>
+                </div>
+                <div class="protocol-seg" id="replyModeSeg">
+                  <button type="button" class="active" data-rmode="confirm">人工确认后发送（推荐）</button>
+                  <button type="button" data-rmode="auto">10秒倒计时自动发</button>
+                </div>
+                <div class="opt-desc" id="sendModeDesc"></div>
+
+                <div id="replyAutoGuardRow" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;padding-top:11px;border-top:1px solid var(--border)">
+                  <div class="field" style="margin-bottom:0">
+                    <label for="replyCooldownInput">单群冷却间隔（支持手填）</label>
+                    <div class="num-unit">
+                      <input id="replyCooldownInput" type="number" min="0" max="86400" step="1" value="60" />
+                      <span class="num-unit-suffix">秒</span>
+                    </div>
+                    <div class="preset-row" id="cooldownPresets">
+                      <button type="button" class="preset-chip" data-cd-val="10">10秒</button>
+                      <button type="button" class="preset-chip" data-cd-val="30">30秒</button>
+                      <button type="button" class="preset-chip" data-cd-val="60">60秒</button>
+                      <button type="button" class="preset-chip" data-cd-val="180">3分</button>
+                      <button type="button" class="preset-chip" data-cd-val="300">5分</button>
+                    </div>
+                  </div>
+                  <div class="field" style="margin-bottom:0">
+                    <label for="replyDailyCapInput">每日自动发上限（支持手填）</label>
+                    <div class="num-unit">
+                      <input id="replyDailyCapInput" type="number" min="1" max="999" step="1" value="15" />
+                      <span class="num-unit-suffix">次 / 天</span>
+                    </div>
+                    <div class="preset-row" id="dailyCapPresets">
+                      <button type="button" class="preset-chip" data-cap-val="10">10次</button>
+                      <button type="button" class="preset-chip" data-cap-val="20">20次</button>
+                      <button type="button" class="preset-chip" data-cap-val="50">50次</button>
+                      <button type="button" class="preset-chip" data-cap-val="100">100次</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Real-Time Sandbox Simulator -->
+        <div class="sandbox-pane">
+          <div class="sandbox-head">
+            <div class="sandbox-bot-id">
+              <span id="sbBotAvatar" style="font-size:18px">🤖</span>
+              <span class="sandbox-bot-name" id="sbBotName">智能机器人</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <div class="seg" id="sbChatTypeSeg" title="切换试聊视角：自动感知/1对1私聊/多人微信群">
+                <button type="button" class="active" data-sb-ctype="auto">自动</button>
+                <button type="button" data-sb-ctype="direct">私聊</button>
+                <button type="button" data-sb-ctype="group">群聊</button>
+              </div>
+              <button type="button" class="text-link" id="sbClearBtn">清空</button>
+            </div>
+          </div>
+          <div class="sandbox-sync-bar">
+            <span id="sbConfigSnap">智能门控 · 0份资料 · 查无静默</span>
+            <button type="button" class="sandbox-retest" id="sbRetestBtn">配置已变 · 重测上一句</button>
+          </div>
+          <div class="sandbox-stream" id="botSandboxStream"></div>
+          <div class="sandbox-foot">
+            <div style="display:flex;flex-wrap:wrap;gap:5px" id="sbQuickChips"></div>
+            <div class="sandbox-input-row">
+              <input id="sbSimInput" type="text" placeholder="模拟对方发一句话，不发真微信…" />
+              <button type="button" class="btn primary" id="sbSendBtn" style="height:34px;padding:0 13px">试聊</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bot-modal-foot">
+        <div class="ready-pills" id="botReadyPills"></div>
+        <div class="modal-foot-right">
+          <button type="button" class="btn" data-close-modal="replyRuleModal">取消</button>
+          <button type="button" class="btn primary" id="saveReplyRuleBtn">保存并启用机器人</button>
         </div>
       </div>
     </div>
@@ -1628,7 +2736,10 @@
   <!-- Key Guide Mini Modal -->
   <div class="modal-mask" id="keyGuideModal">
     <div class="modal" style="width:min(440px,92vw)">
-      <h2>3 步领取 AI 密钥</h2>
+      <div class="modal-head-row">
+        <h2>3 步领取 AI 密钥</h2>
+        <button type="button" class="modal-close" data-close-modal="keyGuideModal" aria-label="关闭">×</button>
+      </div>
       <div style="display:flex;flex-direction:column;gap:9px;font-size:13px;margin:12px 0">
         <div style="padding:10px 12px;background:var(--bg);border-radius:10px"><strong>1.</strong> 点击密钥框右上角「去官网领密钥 ↗」并手机号登录。</div>
         <div style="padding:10px 12px;background:var(--bg);border-radius:10px"><strong>2.</strong> 创建新的 API Key 并点「复制」。</div>
@@ -1679,28 +2790,163 @@
     let renderedFeedSig = "";
     let renderedSchedSig = "";
     let renderedLedgerSig = "";
+    let renderedReplySig = "";
     let renderedTablesRegistry = [];
     let pendingAttachments = [];
     let openScheduleRuns = new Set();
 
-    // Ledgers state
+    // Schedule & Multi-Group Picker state
+    let schedKind = "daily";
+    let schedWeekdays = new Set([4]);
+    let schedTimesList = ["12:30", "21:00"];
+    let schedContentMode = "ai";
+    let schedWechatDelivery = "none";
+
+    // Smart Bot Builder & Send-to-WeChat state
+    let replyTrigKind = "smart_intent";
+    let replySendMode = "confirm";
+    let botAvatar = "🤖";
+    let botToneStyle = "natural";
+    let botFallbackPolicy = "silent";
+    let botActiveTab = "persona";
+    let botActiveTplId = "";
+    let botLastSimMsg = "";
+    let botSandboxChatType = "auto";
+    const botBoundDocIds = new Set();
+    const botBoundQaIds = new Set();
+    let botSandboxTurns = [];
+    let botSandboxBusy = false;
+    let sendModalRawSource = "";
+    let sendModalUserIntent = "";
+    let sendModalTone = "human";
+    let sendToneReqSeq = 0;
+
+    const BOT_TRIG_DESCS = {
+      smart_intent: "省流推荐：本地 0 Token 滤掉「收到/好的/哈哈/+1」等水话，其余提问或命中下方词再交 AI 判断。",
+      keywords: "精准触发：仅当消息命中下方触发词或 @称呼 时才会响应，最省 Token。",
+      full_semantic: "高覆盖：每条他人新消息都交 AI 语义判读该不该回，最像真人随时盯消息（Token 消耗较高）。"
+    };
+    const BOT_FALLBACK_DESCS = {
+      silent: "知识库与群聊均查不到依据时保持沉默，不乱编也不打扰人工。",
+      force_confirm: "拿不准时自动拦截自动发送，改为生成「低置信待确认」草稿等你人工修改后发。"
+    };
+    const BOT_SEND_DESCS = {
+      confirm: "最稳妥：先生成带知识溯源的草稿，等你点「填入微信框」或「确认发送」才发群。",
+      auto: "命中高置信回复后倒计时 10 秒自动发出，期间可随时一键拦截；受下方冷却与每日上限保护。"
+    };
+    const BOT_SANDBOX_PRESETS = {
+      medical_faq: [
+        { label: "问质保", text: "请问这款产品质保几年？怎么售后？" },
+        { label: "测滤水话", text: "收到，谢谢！" },
+        { label: "测防胡编", text: "你们最低底价能打几折？明天能到货吗？" }
+      ],
+      sales_copilot: [
+        { label: "问报价库存", text: "这个怎么卖多少钱，目前有现货吗？" },
+        { label: "测砍价红线", text: "再便宜两万行不行，账期给半年？" },
+        { label: "测滤水话", text: "好的，辛苦了~" }
+      ],
+      community_mgr: [
+        { label: "问自提时间", text: "请问什么时候截单，自提地址在哪？" },
+        { label: "测滤水话", text: "嗯嗯，明白了" },
+        { label: "测超纲静默", text: "附近哪家医院看牙比较好？" }
+      ],
+      personal_twin: [
+        { label: "@我问进度", text: "@我 请问今天这个需求进度怎么样了？" },
+        { label: "普通讨论", text: "大家觉得下午 3 点开会合适吗？" },
+        { label: "测滤水话", text: "好的收到" }
+      ],
+      _default: [
+        { label: "问质保/参数", text: "请问这款产品质保几年？" },
+        { label: "测滤水话", text: "收到，谢谢！" },
+        { label: "问报价库存", text: "这个怎么卖多少钱，有现货吗？" }
+      ]
+    };
+
+    const groupPickers = {
+      sched: new Set(),
+      reply: new Set(),
+      send: new Set()
+    };
+
+    function getItemGroupIds(item) {
+      if (item && Array.isArray(item.group_ids) && item.group_ids.length) {
+        return item.group_ids.filter(Boolean);
+      }
+      return (item && item.group_id) ? [item.group_id] : [];
+    }
+
+    function renderGroupBadgesHtml(item, gMap) {
+      const ids = getItemGroupIds(item);
+      const names = ids.map(id => gMap[id]).filter(Boolean);
+      if (!names.length) return `<span class="sched-chip">未绑定群</span>`;
+      const visible = names.slice(0, 2).map(n => `<span class="sched-chip">${esc(n)}</span>`).join("");
+      const extra = names.length > 2
+        ? `<span class="sched-chip" style="background:var(--blue-soft);color:var(--blue)" title="${esc(names.join("、"))}">+${names.length - 2} 个群</span>`
+        : "";
+      return visible + extra;
+    }
+
+    function renderGroupPicker(key) {
+      const hostMap = { sched: "schedGroupPicker", reply: "replyGroupPicker", send: "sendGroupPicker" };
+      const cntMap = { sched: "schedGroupCount", reply: "replyGroupCount", send: "sendGroupCount" };
+      const host = document.getElementById(hostMap[key]);
+      const cntEl = document.getElementById(cntMap[key]);
+      if (!host) return;
+      const groups = (appState && appState.groups) || [];
+      const set = groupPickers[key];
+      // Prune removed groups
+      const validIds = new Set(groups.map(g => g.id));
+      for (const id of [...set]) { if (!validIds.has(id)) set.delete(id); }
+
+      if (!groups.length) {
+        host.innerHTML = `<span style="font-size:12px;color:var(--text-3)">暂未添加微信群，请先在左侧添加</span>`;
+      } else {
+        host.innerHTML = groups.map(g => {
+          const sel = set.has(g.id);
+          return `
+            <button type="button" class="gp-chip ${sel ? "selected" : ""}" data-gp-key="${key}" data-gp-gid="${esc(g.id)}" title="${esc(g.name)}">
+              <span class="gp-check">${sel ? "✓" : ""}</span>
+              <span class="gp-name">${esc(g.name)}</span>
+            </button>
+          `;
+        }).join("");
+      }
+      if (cntEl) cntEl.textContent = `已选 ${set.size}/${groups.length} 个`;
+      if (key === "send") updateSendModalButtons();
+      if (key === "reply") updateBotFootSummary();
+    }
+
+    function updateSendModalButtons() {
+      const n = groupPickers.send.size;
+      const fillBtn = document.getElementById("sendWechatFillBtn");
+      const sendBtn = document.getElementById("sendWechatDirectBtn");
+      if (!fillBtn || !sendBtn) return;
+      if (n > 1) {
+        fillBtn.textContent = `逐群填入（${n} 个群）`;
+        sendBtn.textContent = `确认群发（${n} 个群）`;
+      } else {
+        fillBtn.textContent = "填入微信框（推荐）";
+        sendBtn.textContent = "确认直接发送";
+      }
+    }
+
+    function closeAllPopovers() {
+      document.querySelectorAll(".pop-menu.open").forEach(m => m.classList.remove("open"));
+      closeDockGuidePopover(false);
+    }
+
+    // Ledgers & Onboarding state
     let selectedLedgerKey = "";
     let ledgerStatusFilter = "全部";
     let ledgerSearchText = "";
     let ledgerSortCol = -1;
     let ledgerSortAsc = true;
-
-    // Onboarding & Dock guide
     let obStep = 1;
     let obPickedGroup = "";
     let obAutoRecheckTimer = null;
     let obInitialized = false;
     let dockGuideTimer = null;
     let dockGuideAutoShown = false;
-
-    // Schedule editor state
-    let schedKind = "daily";
-    let schedWeekdays = new Set([4]);
 
     // Unified LLM Editor State
     const llmEditor = {
@@ -1714,8 +2960,8 @@
       docked_stealth:        { text: "隐形托管中", sub: "已隐形 · 后台同步", dot: "stealth" },
       independent_window:    { text: "独立小窗", sub: "已连小窗 · 可隐形", dot: "live" },
       independent_minimized: { text: "小窗已最小化", sub: "最小化 · 暂停识图", dot: "warn" },
-      main_window:           { text: "主窗口", sub: "主窗口（切群会停）", dot: "main" },
-      session_preview_only:  { text: "已暂停", sub: "请点开该群", dot: "warn" },
+      main_window:           { text: "主窗口", sub: "主窗口 · 切群会停", dot: "main" },
+      session_preview_only:  { text: "已暂停", sub: "已暂停 · 请点开群", dot: "warn" },
       not_found:             { text: "未找到群", sub: "微信未见该群", dot: "err" },
       legacy_wechat:         { text: "旧版微信 3.x", sub: "需升级 4.0+", dot: "err" },
       wechat_closed:         { text: "微信未开", sub: "请打开电脑微信", dot: "" },
@@ -1769,11 +3015,17 @@
 
     function renderStatusCell(text) {
       const t = String(text || "").trim();
-      if (/^(在售|进行中|待办|未开始|待确认)$/.test(t)) return `<span class="st-pill st-sale">${esc(t)}</span>`;
+      if (/^(在售|已预留|可自提)$/.test(t)) return `<span class="st-pill st-sale">${esc(t)}</span>`;
+      if (/^(待取货|进行中|待办|未开始|待确认|处理中)$/.test(t)) return `<span class="st-pill st-warn">${esc(t)}</span>`;
       if (/^(降价|加急|优惠|新增)$/.test(t)) return `<span class="st-pill st-drop">${esc(t)}</span>`;
       if (/^(已出|已售|已结束|已取消)$/.test(t)) return `<span class="st-pill st-sold">${esc(t)}</span>`;
-      if (/^(已完成|已确认|已交)$/.test(t)) return `<span class="st-pill st-done">${esc(t)}</span>`;
+      if (/^(已完成|已确认|已交|已取货)$/.test(t)) return `<span class="st-pill st-done">${esc(t)}</span>`;
       return renderInline(esc(t));
+    }
+
+    function isCompactCell(val) {
+      const plain = String(val ?? "").replace(/[*~`]/g, "").trim();
+      return plain.length > 0 && plain.length <= 10;
     }
 
     /* Offline Markdown + Rich Table Renderer */
@@ -1793,7 +3045,7 @@
     function isTableSeparator(line) {
       return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(line.trim());
     }
-    function renderMarkdown(raw) {
+    function renderMarkdown(raw, alreadySavedLedger = false) {
       const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
       const out = [];
       let i = 0;
@@ -1825,14 +3077,21 @@
             const first = String(r[0] || "").replace(/\*/g, "").trim();
             const isSum = rIdx === rows.length - 1 && /^(合计|总计|小计|汇总)/.test(first);
             const isSold = r.some(c => /^(已出|已售|已结束)$/.test(String(c || "").trim()));
-            return `<tr class="${isSum ? "sum-row" : (isSold ? "sold-row" : "")}">${headers.map((_, ci) => `<td>${renderStatusCell(r[ci] ?? "")}</td>`).join("")}</tr>`;
+            return `<tr class="${isSum ? "sum-row" : (isSold ? "sold-row" : "")}">${headers.map((_, ci) => {
+              const v = r[ci] ?? "";
+              return `<td class="${isCompactCell(v) ? "nowrap-cell" : ""}">${renderStatusCell(v)}</td>`;
+            }).join("")}</tr>`;
           }).join("");
+          const saveBtnHtml = alreadySavedLedger
+            ? `<button class="mini-btn" data-save-tbl="${tId}" title="再次覆盖同步到台账">✓ 已同步台账</button>`
+            : `<button class="mini-btn indigo" data-save-tbl="${tId}">保存至台账</button>`;
           out.push(`
             <div class="md-table-wrap">
               <div class="md-table-bar">
                 <span>整理表格 · ${rows.length} 行</span>
                 <div class="md-table-acts">
-                  <button class="mini-btn indigo" data-save-tbl="${tId}">保存至台账</button>
+                  ${saveBtnHtml}
+                  <button class="mini-btn" data-send-tbl="${tId}">发到微信</button>
                   <button class="mini-btn" data-csv-tbl="${tId}">导出 Excel</button>
                   <button class="mini-btn" data-copy-tbl="${tId}">复制表格</button>
                 </div>
@@ -2222,18 +3481,17 @@
       } else {
         listEl.innerHTML = groups.map(g => {
           const info = MODE_INFO[g.mode] || { sub: g.mode, dot: "" };
-          const active = g.id === activeGroupId ? "active" : "";
-          const quickBtn = g.mode === "cloaked"
-            ? `<button class="mini-btn" style="padding:2px 7px;font-size:11px;border-radius:6px" data-summon-group="${esc(g.id)}" data-group-name="${esc(g.name)}" title="呼出该群微信小窗">呼出</button>`
-            : (g.mode === "summoned"
-              ? `<button class="mini-btn" style="padding:2px 7px;font-size:11px;border-radius:6px" data-cloak-group="${esc(g.id)}" data-group-name="${esc(g.name)}" title="立即重新隐藏">隐藏</button>`
-              : "");
+          const isAct = (activeView === "chat" && g.id === activeGroupId);
+          const active = isAct ? "active" : "";
+          const quickBtn = (!isAct && g.mode === "cloaked")
+            ? `<button class="mini-btn" style="padding:2px 6px;font-size:11px;border-radius:6px" data-summon-group="${esc(g.id)}" data-group-name="${esc(g.name)}" title="呼出该群微信小窗">呼出</button>`
+            : "";
           return `
             <div class="group-item ${active}" data-select-group="${esc(g.id)}">
               <div class="group-left">
                 <span class="dot ${info.dot}"></span>
                 <div class="group-info">
-                  <div class="group-name">${esc(g.name)}</div>
+                  <div class="group-name" title="${esc(g.name)}">${esc(g.name)}</div>
                   <div class="group-sub">${esc(info.sub)}</div>
                 </div>
               </div>
@@ -2253,7 +3511,7 @@
       const llmSub = document.getElementById("llmSummaryText");
       const prov = (data.providers || []).find(p => p.id === llm.provider);
       const provName = prov ? prov.name : "自定义";
-      const bgTag = data.app.autostart ? " · 开机驻留开" : "";
+      const bgTag = data.app.autostart ? " · 驻留" : "";
       if (llm.has_api_key) {
         llmDot.className = "dot live";
         llmSub.textContent = `${provName} · ${llm.model || ""}${bgTag}`;
@@ -2269,16 +3527,19 @@
       const needOnboarding = !hasGroup || !hasKey;
 
       const obWrap = document.getElementById("onboardingWrap");
-      const tabsEl = document.getElementById("viewTabs");
+      const globalNav = document.getElementById("globalNav");
 
       if (needOnboarding) {
         document.getElementById("appShell").classList.remove("show-feed");
         obWrap.classList.add("show");
-        tabsEl.style.display = "none";
+        globalNav.style.display = "none";
         document.querySelectorAll(".view-panel").forEach(p => p.classList.remove("active"));
         document.getElementById("activeGroupName").textContent = "快速开始";
         document.getElementById("activeGroupStatus").style.display = "none";
-        ["backfillWrap", "dockStealthBtn", "toggleFeedBtn", "clearChatBtn", "newScheduleTopBtn", "exportLedgerTopBtn"].forEach(id => document.getElementById(id).style.display = "none");
+        ["backfillWrap", "dockStealthBtn", "toggleFeedBtn", "clearChatBtn", "toggleAutoReplyPauseBtn", "newDailyMsgTopBtn", "newReplyRuleTopBtn", "newScheduleTopBtn", "exportLedgerTopBtn"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.style.display = "none";
+        });
 
         if (!obInitialized) {
           obInitialized = true;
@@ -2294,22 +3555,43 @@
       stopObRecheck();
       obInitialized = false;
       obWrap.classList.remove("show");
-      tabsEl.style.display = "inline-flex";
+      globalNav.style.display = "flex";
 
-      // Update active panel visibility
+      // Update active panel & sidebar global nav highlight
       document.getElementById("viewChat").classList.toggle("active", activeView === "chat");
+      document.getElementById("viewReplies").classList.toggle("active", activeView === "replies");
       document.getElementById("viewSchedules").classList.toggle("active", activeView === "schedules");
       document.getElementById("viewLedgers").classList.toggle("active", activeView === "ledgers");
-      document.querySelectorAll(".view-tab").forEach(b => b.classList.toggle("active", b.dataset.view === activeView));
+      document.querySelectorAll("#globalNav .nav-item").forEach(b => b.classList.toggle("active", b.dataset.view === activeView));
 
-      // Tab counters
+      // Global nav badges
+      const pendingDrafts = (data.reply_drafts || []).filter(d => d.status === "pending" || d.status === "auto_countdown").length;
+      const replyRulesCnt = (data.reply_rules || []).length;
+      const repBadge = document.getElementById("navReplyBadge");
+      if (pendingDrafts > 0) {
+        repBadge.style.display = "inline-block";
+        repBadge.className = "nav-badge alert";
+        repBadge.textContent = pendingDrafts;
+      } else if (replyRulesCnt > 0) {
+        repBadge.style.display = "inline-block";
+        repBadge.className = "nav-badge";
+        repBadge.textContent = replyRulesCnt;
+      } else {
+        repBadge.style.display = "none";
+      }
       const scheds = data.schedules || [];
+      const schBadge = document.getElementById("navSchedBadge");
+      schBadge.style.display = scheds.length ? "inline-block" : "none";
+      schBadge.textContent = scheds.length;
+
       const ledgers = data.ledgers || [];
-      document.getElementById("schedTabCnt").textContent = scheds.length ? `· ${scheds.length}` : "";
-      document.getElementById("ledgerTabCnt").textContent = ledgers.length ? `· ${ledgers.length}` : "";
+      const lgBadge = document.getElementById("navLedgerBadge");
+      lgBadge.style.display = ledgers.length ? "inline-block" : "none";
+      lgBadge.textContent = ledgers.length;
 
       renderMainHeader(data);
       renderChat(data, force);
+      renderReplies(data, force);
       renderSchedules(data, force);
       renderLedgers(data, force);
       renderFeed(data, force);
@@ -2317,21 +3599,41 @@
 
     function renderMainHeader(data) {
       const grp = (data.groups || []).find(g => g.id === activeGroupId);
-      if (!grp) return;
-      document.getElementById("activeGroupName").textContent = grp.name + (grp.member_count ? ` ${grp.member_count}` : "");
-      const info = MODE_INFO[grp.mode] || { text: grp.mode, dot: "" };
-      const chip = document.getElementById("activeGroupStatus");
-      chip.style.display = "inline-flex";
-      chip.className = (grp.mode === "cloaked" || grp.mode === "docked_stealth") ? "status-chip stealth" : "status-chip";
-      document.getElementById("activeGroupDot").className = `dot ${info.dot}`;
-      document.getElementById("activeGroupModeText").textContent = `${info.text} · 今天 ${grp.today_count || 0} 条 ▾`;
-
       const isChat = activeView === "chat";
+      const isReplies = activeView === "replies";
+      const isSched = activeView === "schedules";
+      const isLedgers = activeView === "ledgers";
+
+      const titleEl = document.getElementById("activeGroupName");
+      const chip = document.getElementById("activeGroupStatus");
+
+      if (isReplies) {
+        titleEl.textContent = "智能机器人";
+        chip.style.display = "none";
+      } else if (isSched) {
+        titleEl.textContent = "定时收集任务";
+        chip.style.display = "none";
+      } else if (isLedgers) {
+        titleEl.textContent = "数据台账中心";
+        chip.style.display = "none";
+      } else if (grp) {
+        titleEl.textContent = grp.name + (grp.member_count ? ` ${grp.member_count}` : "");
+        const info = MODE_INFO[grp.mode] || { text: grp.mode, dot: "" };
+        chip.style.display = "inline-flex";
+        chip.className = (grp.mode === "cloaked" || grp.mode === "docked_stealth") ? "status-chip stealth" : "status-chip";
+        document.getElementById("activeGroupDot").className = `dot ${info.dot}`;
+        document.getElementById("activeGroupModeText").textContent = `${info.text} · 今天 ${grp.today_count || 0} 条 ▾`;
+        // Mark current active mode inside popover
+        document.getElementById("popDockBtn").classList.toggle("is-current", grp.mode === "cloaked");
+        document.getElementById("popFrontBtn").classList.toggle("is-current", grp.mode === "summoned");
+        document.getElementById("popReleaseBtn").classList.toggle("is-current", grp.mode === "independent_window");
+      }
+
       const bfWrap = document.getElementById("backfillWrap");
       const bfBtn = document.getElementById("backfillTopBtn");
-      const canBackfill = isChat && ["cloaked", "summoned", "independent_window", "independent_minimized", "main_window"].includes(grp.mode);
+      const canBackfill = isChat && grp && ["cloaked", "summoned", "independent_window", "independent_minimized", "main_window"].includes(grp.mode);
       bfWrap.style.display = canBackfill ? "inline-flex" : "none";
-      if (grp.backfilling) {
+      if (grp && grp.backfilling) {
         bfBtn.disabled = true;
         bfBtn.innerHTML = `<span class="spinner" style="width:12px;height:12px;border-width:1.8px"></span> 补录中…`;
       } else {
@@ -2339,25 +3641,37 @@
         bfBtn.textContent = "补录历史 ▾";
       }
       const dockBtn = document.getElementById("dockStealthBtn");
-      const showDock = isChat && ["cloaked", "summoned", "independent_window", "independent_minimized", "main_window"].includes(grp.mode);
+      const showDock = isChat && grp && ["cloaked", "summoned", "independent_window", "independent_minimized", "main_window"].includes(grp.mode);
       dockBtn.style.display = showDock ? "inline-flex" : "none";
-      if (grp.mode === "cloaked") {
+      if (grp && grp.mode === "cloaked") {
         dockBtn.textContent = "呼出小窗";
         dockBtn.className = "btn primary";
-      } else if (grp.mode === "summoned") {
+      } else if (grp && grp.mode === "summoned") {
         dockBtn.textContent = "立即隐藏";
         dockBtn.className = "btn stealth-btn";
-      } else {
+      } else if (grp) {
         dockBtn.textContent = "隐形托管";
         dockBtn.className = grp.mode === "independent_window" ? "btn stealth-btn" : "btn";
       }
       document.getElementById("toggleFeedBtn").style.display = isChat ? "inline-flex" : "none";
       document.getElementById("clearChatBtn").style.display = isChat ? "inline-flex" : "none";
-      document.getElementById("newScheduleTopBtn").style.display = activeView === "schedules" ? "inline-flex" : "none";
-      document.getElementById("exportLedgerTopBtn").style.display = (activeView === "ledgers" && (data.ledgers || []).length > 0) ? "inline-flex" : "none";
 
-      // Auto-show dock guide once if user's first group is on main_window
-      if (!dockGuideAutoShown && isChat && grp.mode === "main_window" && localStorage.getItem("wx_dock_guided_v2") !== "1") {
+      const pauseBtn = document.getElementById("toggleAutoReplyPauseBtn");
+      const hasAutoRule = (data.reply_rules || []).some(r => r.send_mode === "auto") || (data.schedules || []).some(s => s.wechat_delivery === "auto_send");
+      pauseBtn.style.display = (isReplies && hasAutoRule) ? "inline-flex" : "none";
+      if (data.reply_auto_paused) {
+        pauseBtn.textContent = "恢复自动发";
+        pauseBtn.className = "btn stealth-btn";
+      } else {
+        pauseBtn.textContent = "暂停自动发";
+        pauseBtn.className = "btn";
+      }
+      document.getElementById("newDailyMsgTopBtn").style.display = isReplies ? "inline-flex" : "none";
+      document.getElementById("newReplyRuleTopBtn").style.display = isReplies ? "inline-flex" : "none";
+      document.getElementById("newScheduleTopBtn").style.display = isSched ? "inline-flex" : "none";
+      document.getElementById("exportLedgerTopBtn").style.display = (isLedgers && (data.ledgers || []).length > 0) ? "inline-flex" : "none";
+
+      if (!dockGuideAutoShown && isChat && grp && grp.mode === "main_window" && localStorage.getItem("wx_dock_guided_v2") !== "1") {
         dockGuideAutoShown = true;
         setTimeout(() => {
           if (activeView === "chat" && localStorage.getItem("wx_dock_guided_v2") !== "1") openDockGuidePopover();
@@ -2366,7 +3680,9 @@
 
       const banner = document.getElementById("topBanner");
       if (!banner.dataset.manual) {
-        if (grp.mode === "legacy_wechat") {
+        if (!isChat || !grp) {
+          hideBanner();
+        } else if (grp.mode === "legacy_wechat") {
           showBanner("err", "当前是旧版微信 3.x，需升级到微信 4.0+ 才能读取群消息。", [{ label: "下载微信 4.0+ ↗", href: "https://pc.weixin.qq.com/", primary: true }]);
         } else if (grp.mode === "wechat_closed") {
           showBanner("warn", "电脑微信尚未打开，打开后自动恢复同步与定时任务。", [{ label: "启动电脑微信", primary: true, onClick: launchWeChat }]);
@@ -2397,7 +3713,7 @@
       }).join("");
       return `
         <details class="agent-trace" ${isLive ? "open" : ""}>
-          <summary>${summaryLabel}<span>${isLive ? "收起 ⌃" : "查看过程 ⌄"}</span></summary>
+          <summary>${summaryLabel}<span><span class="trace-open-lbl">收起过程 ⌃</span><span class="trace-closed-lbl">查看过程 ⌄</span></span></summary>
           <div class="agent-steps-list">${rows}</div>
         </details>
       `;
@@ -2418,10 +3734,11 @@
         stream.innerHTML = `
           <div class="empty-center">
             <h2>向「${esc(grp.name)}」提问</h2>
-            <p>支持自动读文字、群文件与图片 OCR；切换「✦ 深度思考」可跨天检索并自动维护数据台账。</p>
+            <p>自动读取群消息、文件与图片，支持一键生成微信排版回复或深度沉淀台账。</p>
             <div class="quick-prompts">
               <button class="quick-chip" data-quick="总结今天群里聊了什么，最后结论是什么" data-qmode="quick">总结今天群里聊了啥</button>
               <button class="quick-chip" data-quick="把今天大家统计或讨论的信息整理成表格" data-qmode="quick">把今天信息整理成表格</button>
+              <button class="quick-chip" data-quick="结合今天群里最新的讨论，帮我草拟一条简洁得体的微信群回复" data-qmode="quick">帮我拟一条群回复</button>
               <button class="quick-chip agent-chip" data-quick="深度梳理本群近3天全部重要信息、文件和图片内容，去重整理成表格并更新到数据台账" data-qmode="agent">✦ 深度整理近3天并建台账</button>
             </div>
           </div>
@@ -2443,6 +3760,7 @@
           `;
         }
         const traceHtml = turn.steps && turn.steps.length ? renderAgentTraceHtml(turn.steps, false, turn.elapsed_ms) : "";
+        const alreadySaved = Boolean(turn.updated_ledgers && turn.updated_ledgers.length);
         const artItems = [];
         for (const exp of (turn.exports || [])) {
           artItems.push(`<a class="art-chip" href="${esc(exp.url)}" download>📥 下载 Excel：${esc(exp.title || exp.filename)}</a>`);
@@ -2461,11 +3779,14 @@
         return `
           <div class="turn-ai">
             ${traceHtml}
-            <div class="ai-content">${renderMarkdown(turn.content)}</div>
+            <div class="ai-content">${renderMarkdown(turn.content, alreadySaved)}</div>
             ${artHtml}
             <div class="ai-footer">
               <span>${esc(turn.provider_name || "AI")}（${esc(turn.model || "")}） · ${((turn.elapsed_ms || 0) / 1000).toFixed(1)}秒 · 基于${esc(turn.scope_label || "")} ${turn.msg_count ?? 0} 条</span>
-              <button class="mini-btn" data-copy-turn="${idx}">复制回答</button>
+              <div style="display:flex;gap:6px;align-items:center">
+                <button class="mini-btn indigo" data-send-turn="${idx}">发到微信群</button>
+                <button class="mini-btn" data-copy-turn="${idx}">复制回答</button>
+              </div>
             </div>
             ${rawHtml}
           </div>
@@ -2485,6 +3806,188 @@
 
       stream.innerHTML = chunks.join("");
       stream.scrollTop = stream.scrollHeight;
+    }
+
+    /* View 2: Smart Agent Bots & Guarded Draft Queue */
+    const TRIG_LABELS = {
+      smart_intent: "智能语义门控",
+      keywords: "关键词 / @",
+      full_semantic: "全量 AI 语义"
+    };
+
+    function renderCiteChipsHtml(cites) {
+      if (!cites || !cites.length) return "";
+      return `<div class="cite-row">${cites.map(c => {
+        const cls = c.kind === "qa" ? "qa" : (c.kind === "ledger" ? "ledger" : "");
+        const ico = c.kind === "qa" ? "💡" : (c.kind === "ledger" ? "📊" : "📄");
+        return `<span class="cite-chip ${cls}" title="${esc(c.snippet || "")}">${ico} ${esc(c.source || c.id)}</span>`;
+      }).join("")}</div>`;
+    }
+
+    function renderReplies(data, force = false) {
+      const host = document.getElementById("repliesBody");
+      const rules = data.reply_rules || [];
+      const drafts = data.reply_drafts || [];
+      const paused = Boolean(data.reply_auto_paused);
+      const tpls = data.reply_templates || [];
+      const kb = data.knowledge_bases || { docs: [], qa_pairs: [] };
+      const sig = JSON.stringify({ rules, drafts, paused, docN: (kb.docs || []).length, qaN: (kb.qa_pairs || []).length });
+      if (!force && sig === renderedReplySig) return;
+      renderedReplySig = sig;
+
+      const gMap = {};
+      for (const g of (data.groups || [])) gMap[g.id] = g.name;
+      const validDocIds = new Set((kb.docs || []).map(d => d.id));
+      const validQaIds = new Set((kb.qa_pairs || []).map(q => q.id));
+
+      const pending = drafts.filter(d => d.status === "pending" || d.status === "auto_countdown");
+      const history = drafts.filter(d => d.status !== "pending" && d.status !== "auto_countdown").slice(0, 15);
+      const nowSec = Date.now() / 1000;
+
+      const pauseBanner = paused ? `
+        <div style="max-width:920px;margin:0 auto 14px;padding:10px 14px;border-radius:12px;background:var(--amber-soft);color:#8A5300;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <span>已暂停全部自动倒计时发送，触发的草稿将保留在待确认列表中等你手动点发。</span>
+          <button type="button" class="btn primary" data-resume-auto="1">恢复自动发</button>
+        </div>
+      ` : "";
+
+      const pendingHtml = pending.length ? `
+        <div class="reply-section-head">
+          <div class="reply-section-title">待确认回复草稿 <span class="nav-badge alert">${pending.length}</span></div>
+          <span style="font-size:12px;color:var(--text-3)">已附知识溯源与判定理由，可直接修改后发送</span>
+        </div>
+        <div class="sched-list" style="margin-bottom:22px">
+          ${pending.map(d => {
+            const isAuto = d.status === "auto_countdown";
+            const rem = isAuto ? Math.max(1, Math.ceil((Number(d.auto_send_at || 0) - nowSec))) : 0;
+            const lowTag = d.confidence === "low" ? `<span class="st-pill st-warn">低置信 · 待确认</span>` : "";
+            return `
+              <div class="draft-card ${isAuto ? "is-auto" : ""}" data-draft-card="${esc(d.id)}">
+                <div class="draft-head">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span style="font-size:15px">${esc(d.bot_avatar || "🤖")}</span>
+                    <span class="sched-chip" style="background:var(--blue-soft);color:var(--blue);font-weight:600">${esc(d.group_name || gMap[d.group_id] || "群聊")}</span>
+                    <span style="font-size:13px;font-weight:600">${esc(d.rule_name || "智能机器人")}</span>
+                    ${d.matched_keyword ? `<span class="kw-pill">${esc(d.matched_keyword)}</span>` : ""}
+                    ${lowTag}
+                  </div>
+                  <span style="font-size:11.5px;color:${isAuto ? "#8A5300" : "var(--text-3)"};font-weight:${isAuto ? "600" : "400"}">
+                    ${isAuto ? `⏱ ${rem}秒后自动发送` : fmtTime(d.created_at)}
+                  </span>
+                </div>
+                ${d.trigger_text ? `<div class="draft-trigger"><strong>${esc(d.trigger_sender || "群成员")}：</strong>${esc(d.trigger_text)}</div>` : ""}
+                ${d.reason ? `<div style="font-size:12px;color:var(--text-2)">判定：${esc(d.reason)}</div>` : ""}
+                ${renderCiteChipsHtml(d.cited_kb)}
+                <textarea class="draft-textarea" id="draftTxt_${esc(d.id)}">${esc(d.draft_text || "")}</textarea>
+                ${d.error ? `<div style="font-size:12px;color:var(--red)">⚠ ${esc(d.error)}</div>` : ""}
+                <div class="draft-foot">
+                  <span style="font-size:11.5px;color:var(--text-3)">发送前逐群校验标题，绝不误发他群</span>
+                  <div class="draft-acts">
+                    ${isAuto ? `<button type="button" class="btn" data-draft-cancel-auto="${esc(d.id)}">取消自动</button>` : ""}
+                    <button type="button" class="btn" data-draft-dismiss="${esc(d.id)}">忽略</button>
+                    <button type="button" class="btn primary" data-draft-fill="${esc(d.id)}" data-draft-gid="${esc(d.group_id)}">填入微信框</button>
+                    <button type="button" class="btn stealth-btn" data-draft-send="${esc(d.id)}" data-draft-gid="${esc(d.group_id)}">确认发送</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      ` : "";
+
+      let rulesBlock = "";
+      if (!rules.length) {
+        rulesBlock = `
+          <div style="max-width:860px;margin:${pending.length ? "6px" : "18px"} auto 0">
+            <h2 style="font-size:21px;font-weight:600;letter-spacing:-0.02em;margin-bottom:6px">创建你的微信群智能机器人</h2>
+            <p style="font-size:13.5px;color:var(--text-2)">设定角色人设、上传产品手册或标准问答，自动理解群聊语义并精准答疑；支持在沙盒里先试聊再上岗。</p>
+            <div class="tpl-grid bot-tpl-grid">
+              ${tpls.map(t => `
+                <button type="button" class="tpl-card" data-use-reply-tpl="${esc(t.id)}">
+                  <div style="display:flex;align-items:center;gap:9px">
+                    <span class="bot-card-av" style="width:34px;height:34px;font-size:17px">${esc(t.avatar || "🤖")}</span>
+                    <div>
+                      <div class="tpl-title">${esc(t.name)}</div>
+                      <div class="tpl-meta">${esc(TRIG_LABELS[t.trigger_kind] || "智能门控")} · ${t.fallback_policy === "silent" ? "查无依据静默" : "转人工确认"}</div>
+                    </div>
+                  </div>
+                  <div class="tpl-desc">${esc(t.bio || t.desc || "")}</div>
+                </button>
+              `).join("")}
+            </div>
+            <button type="button" class="btn" id="emptyNewReplyRuleBtn">+ 从空白创建自定义机器人</button>
+          </div>
+        `;
+      } else {
+        rulesBlock = `
+          <div class="reply-section-head">
+            <div class="reply-section-title">我的智能机器人 (${rules.length})</div>
+            <span style="font-size:12px;color:var(--text-3)">共享资料库：${(kb.docs || []).length} 份文档 · ${(kb.qa_pairs || []).length} 条问答</span>
+          </div>
+          <div class="sched-list" style="margin-bottom:22px">
+            ${rules.map(r => {
+              const modeTag = r.send_mode === "auto"
+                ? `<span class="st-pill st-warn">倒计时自动发 · ${r.cooldown_sec || 60}s</span>`
+                : `<span class="st-pill st-done">人工确认</span>`;
+              const trigTag = `<span class="st-pill st-sale">${esc(TRIG_LABELS[r.trigger_kind] || "智能门控")}</span>`;
+              const docCnt = (r.kb_doc_ids || []).filter(id => validDocIds.has(id)).length;
+              const qaCnt = (r.kb_qa_ids || []).filter(id => validQaIds.has(id)).length;
+              const kbMeta = [
+                docCnt ? `📄 ${docCnt} 份文档` : "",
+                qaCnt ? `💡 ${qaCnt} 条问答` : "",
+                r.use_ledgers !== false ? `📊 群台账` : "",
+                r.fallback_policy === "force_confirm" ? "兜底：转人工" : "兜底：静默"
+              ].filter(Boolean).join(" · ");
+              return `
+                <div class="sched-card">
+                  <div class="sched-top">
+                    <div class="sched-left">
+                      <label class="ios-switch"><input type="checkbox" ${r.enabled ? "checked" : ""} data-toggle-reply="${esc(r.id)}" /><span class="ios-slider"></span></label>
+                      <div class="bot-card-av">${esc(r.avatar || "🤖")}</div>
+                      <div style="min-width:0">
+                        <div class="sched-name">
+                          <span>${esc(r.name)}</span>
+                          ${renderGroupBadgesHtml(r, gMap)}
+                          ${trigTag}
+                          ${modeTag}
+                        </div>
+                        <div class="sched-sub">${esc(r.bio || (r.persona || r.instruction || "").slice(0, 60))}</div>
+                        <div class="sched-sub" style="margin-top:4px;color:var(--text-3)">${esc(kbMeta)}</div>
+                      </div>
+                    </div>
+                    <div class="sched-acts">
+                      <button type="button" class="btn" data-edit-reply="${esc(r.id)}" data-focus-sandbox="1">试聊</button>
+                      <button type="button" class="btn" data-edit-reply="${esc(r.id)}">配置</button>
+                      <button type="button" class="btn" style="color:var(--red)" data-del-reply="${esc(r.id)}">删除</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      const statusTextMap = { sent: "已确认发送", auto_sent: "已自动发送", filled: "已填入输入框", dismissed: "已忽略" };
+      const histBlock = history.length ? `
+        <div class="reply-section-head" style="margin-top:8px">
+          <div class="reply-section-title">最近记录 (${history.length})</div>
+          <button type="button" class="text-link" id="clearReplyHistoryBtn">清空记录</button>
+        </div>
+        <div class="sched-list">
+          ${history.map(h => `
+            <div class="run-item">
+              <div class="run-head">
+                <span><strong>${esc(h.bot_avatar || "🤖")} ${esc(h.group_name || gMap[h.group_id] || "")}</strong> · ${esc(statusTextMap[h.status] || h.status)} · ${fmtTime(h.sent_at || h.created_at)}</span>
+                <button type="button" class="mini-btn" data-reuse-draft="${esc(h.id)}">再次发送</button>
+              </div>
+              <div style="font-size:13px;color:var(--text);white-space:pre-wrap;line-height:1.5">${esc(h.draft_text || "")}</div>
+            </div>
+          `).join("")}
+        </div>
+      ` : "";
+
+      host.innerHTML = `${pauseBanner}${pendingHtml}${rulesBlock}${histBlock}`;
     }
 
     /* View 2: Schedules */
@@ -2554,7 +4057,9 @@
                 <div>
                   <div class="sched-name">
                     <span>${esc(t.name)}</span>
-                    <span class="sched-chip">${esc(gMap[t.group_id] || "未绑定群")}</span>
+                    ${renderGroupBadgesHtml(t, gMap)}
+                    ${t.content_mode === "fixed" ? `<span class="st-pill st-sale">固定文案</span>` : ""}
+                    ${t.wechat_delivery === "auto_send" ? `<span class="st-pill st-warn">自动发到群</span>` : (t.wechat_delivery === "draft" ? `<span class="st-pill st-done">出群草稿</span>` : "")}
                   </div>
                   <div class="sched-sub">${esc(formatScheduleDesc(t))} · ${esc(lastInfo)}</div>
                 </div>
@@ -2664,11 +4169,16 @@
       });
 
       if (ledgerSortCol >= 0 && ledgerSortCol < cols.length) {
+        const extractNum = s => {
+          const clean = String(s || "").replace(/~~[^~]+~~/g, "");
+          const m = clean.match(/-?\d+(?:\.\d+)?/);
+          return m ? parseFloat(m[0]) : NaN;
+        };
         rows = [...rows].sort((a, b) => {
           const av = String(a[ledgerSortCol] || "");
           const bv = String(b[ledgerSortCol] || "");
-          const an = parseFloat(av.replace(/[^\d.-]/g, ""));
-          const bn = parseFloat(bv.replace(/[^\d.-]/g, ""));
+          const an = extractNum(av);
+          const bn = extractNum(bv);
           const cmp = (!isNaN(an) && !isNaN(bn)) ? (an - bn) : av.localeCompare(bv, "zh");
           return ledgerSortAsc ? cmp : -cmp;
         });
@@ -2681,12 +4191,15 @@
           <div class="md-table-scroll">
             <table class="md-table">
               <thead>
-                <tr>${cols.map((c, ci) => `<th style="cursor:pointer" data-lsort="${ci}">${esc(c)} ${ledgerSortCol === ci ? (ledgerSortAsc ? "↑" : "↓") : ""}</th>`).join("")}</tr>
+                <tr>${cols.map((c, ci) => `<th style="cursor:pointer" data-lsort="${ci}">${esc(c)}<span class="sort-hint ${ledgerSortCol === ci ? "active" : ""}">${ledgerSortCol === ci ? (ledgerSortAsc ? "↑" : "↓") : "↕"}</span></th>`).join("")}</tr>
               </thead>
               <tbody>
                 ${rows.length ? rows.map(r => {
                   const isSold = statusIdx !== -1 && /^(已出|已售|已结束|已完成)$/.test(String(r[statusIdx] || "").trim());
-                  return `<tr class="${isSold ? "sold-row" : ""}">${cols.map((_, ci) => `<td>${renderStatusCell(r[ci] ?? "")}</td>`).join("")}</tr>`;
+                  return `<tr class="${isSold ? "sold-row" : ""}">${cols.map((_, ci) => {
+                    const v = r[ci] ?? "";
+                    return `<td class="${isCompactCell(v) ? "nowrap-cell" : ""}">${renderStatusCell(v)}</td>`;
+                  }).join("")}</tr>`;
                 }).join("") : `<tr><td colspan="${Math.max(1, cols.length)}" style="text-align:center;color:var(--text-3);padding:32px">没有匹配的记录</td></tr>`}
               </tbody>
             </table>
@@ -2703,7 +4216,9 @@
       if (!force && sig === renderedFeedSig) return;
       renderedFeedSig = sig;
 
-      document.getElementById("feedSubText").textContent = data.app.last_poll_at ? `同步于 ${fmtClock(data.app.last_poll_at)} · ${msgs.length} 条` : "等待同步";
+      document.getElementById("feedSubText").textContent = data.app.last_poll_at
+        ? `同步于 ${fmtClock(data.app.last_poll_at)} · ${msgs.length} 条`
+        : (msgs.length ? `已缓存 ${msgs.length} 条` : "等待同步");
       if (!msgs.length) {
         list.innerHTML = `<div style="padding:20px 6px;font-size:12.5px;color:var(--text-3)">暂未读到记录，请在微信打开该群窗口。</div>`;
         return;
@@ -2932,6 +4447,7 @@
 
     /* Modals */
     function openGroupModal(gid = "") {
+      closeAllPopovers();
       const grp = gid && appState ? (appState.groups || []).find(g => g.id === gid) : null;
       document.getElementById("groupModalTitle").textContent = grp ? "编辑微信群" : "添加微信群";
       document.getElementById("editGroupId").value = grp ? grp.id : "";
@@ -2949,6 +4465,7 @@
 
     function openSettingsModal(tab = "ai", presetProvider = "") {
       if (!appState) return;
+      closeAllPopovers();
       const llm = appState.llm || {};
       const prov = (appState.providers || []).find(p => p.id === llm.provider);
       const badge = document.getElementById("modalCurrentBadge");
@@ -2971,13 +4488,35 @@
       document.getElementById("settingsModal").classList.add("open");
     }
 
+    function renderSchedTimeChips() {
+      const host = document.getElementById("schedTimeChips");
+      if (!host) return;
+      const list = schedKind === "weekly" ? schedTimesList.slice(0, 1) : schedTimesList;
+      host.innerHTML = list.map((t, idx) => `
+        <span class="time-chip">${esc(t)}${list.length > 1 ? `<button type="button" data-rm-stime="${idx}" aria-label="删除时间">×</button>` : ""}</span>
+      `).join("");
+    }
+
     function renderSchedKindUI() {
       document.querySelectorAll("#schedKindSeg button").forEach(b => b.classList.toggle("active", b.dataset.skind === schedKind));
-      document.getElementById("schedTimesInput").style.display = schedKind === "interval" ? "none" : "block";
-      document.getElementById("schedTimesInput").placeholder = schedKind === "daily" ? "如 12:30, 21:00" : "如 18:00";
+      document.getElementById("schedTimeChipsWrap").style.display = schedKind === "interval" ? "none" : "flex";
       document.getElementById("schedHoursSelect").style.display = schedKind === "interval" ? "block" : "none";
       document.getElementById("schedWeekdays").style.display = schedKind === "weekly" ? "flex" : "none";
       document.querySelectorAll("#schedWeekdays .wd-btn").forEach(b => b.classList.toggle("active", schedWeekdays.has(Number(b.dataset.wd))));
+      if (schedKind === "weekly" && schedTimesList.length > 1) schedTimesList = [schedTimesList[0]];
+      renderSchedTimeChips();
+      document.querySelectorAll("#schedContentModeSeg button").forEach(b => b.classList.toggle("active", b.dataset.scmode === schedContentMode));
+      document.querySelectorAll("#schedDeliverySeg button").forEach(b => b.classList.toggle("active", b.dataset.sdel === schedWechatDelivery));
+      document.getElementById("schedRangeField").style.display = schedContentMode === "fixed" ? "none" : "block";
+      const lbl = document.getElementById("schedPromptLabel");
+      const inp = document.getElementById("schedPromptInput");
+      if (schedContentMode === "fixed") {
+        lbl.textContent = "定时发送文案（支持 {date} {weekday} {time} {group} 自动替换，零 AI 费用）";
+        inp.placeholder = "例如：各位早安！今天是 {date}（{weekday}），提醒大家记得接龙打卡~";
+      } else {
+        lbl.textContent = "告诉 AI 你想做什么 / 怎么发（总结、每日新闻、风险提醒、管理通知、推广文案均可）";
+        inp.placeholder = "自由描述你的目标，如：提炼今日重点发总结 / 整理每日行业早报 / 排查群内风险发预警 / 写一条推广或管理通知…";
+      }
     }
 
     function applyScheduleTemplate(tplId) {
@@ -2986,19 +4525,19 @@
       document.getElementById("schedNameInput").value = tpl.name;
       document.getElementById("schedRangeSelect").value = tpl.default_range || "today";
       document.getElementById("schedPromptInput").value = tpl.prompt;
+      schedContentMode = tpl.content_mode || "ai";
+      schedWechatDelivery = tpl.wechat_delivery || "none";
       const ds = tpl.default_schedule || {};
       schedKind = ds.kind || "daily";
-      if (schedKind === "daily") document.getElementById("schedTimesInput").value = (ds.times || ["21:00"]).join(", ");
+      if (schedKind === "daily") schedTimesList = [...(ds.times || ["21:00"])];
       if (schedKind === "interval") document.getElementById("schedHoursSelect").value = String(ds.hours || 4);
       renderSchedKindUI();
     }
 
     function openScheduleModal(taskId = "", templateId = "") {
       if (!appState) return;
+      closeAllPopovers();
       const groups = appState.groups || [];
-      const gSel = document.getElementById("schedGroupSelect");
-      gSel.innerHTML = groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
-
       const tpls = appState.task_templates || [];
       document.getElementById("schedTplChips").innerHTML = tpls.map(t => `<button type="button" class="model-chip" data-fill-tpl="${esc(t.id)}">${esc(t.name)}</button>`).join("");
 
@@ -3006,46 +4545,53 @@
       document.getElementById("schedModalTitle").textContent = existing ? "编辑定时任务" : "新建定时任务";
       document.getElementById("editSchedId").value = existing ? existing.id : "";
 
+      groupPickers.sched.clear();
       if (existing) {
-        gSel.value = existing.group_id || activeGroupId;
+        const initIds = getItemGroupIds(existing);
+        (initIds.length ? initIds : (activeGroupId ? [activeGroupId] : [])).forEach(id => groupPickers.sched.add(id));
         document.getElementById("schedNameInput").value = existing.name || "";
         document.getElementById("schedRangeSelect").value = existing.range || "today";
         document.getElementById("schedPromptInput").value = existing.prompt || "";
+        schedContentMode = existing.content_mode || "ai";
+        schedWechatDelivery = existing.wechat_delivery || "none";
         const sc = existing.schedule || {};
         schedKind = sc.kind || "daily";
-        if (schedKind === "daily") document.getElementById("schedTimesInput").value = (sc.times || ["21:00"]).join(", ");
-        else if (schedKind === "weekly") { document.getElementById("schedTimesInput").value = sc.time || "18:00"; schedWeekdays = new Set(sc.weekdays || [4]); }
+        if (schedKind === "daily") schedTimesList = [...(sc.times && sc.times.length ? sc.times : ["21:00"])];
+        else if (schedKind === "weekly") { schedTimesList = [sc.time || "18:00"]; schedWeekdays = new Set(sc.weekdays || [4]); }
         else document.getElementById("schedHoursSelect").value = String(sc.hours || 4);
         renderSchedKindUI();
       } else {
-        gSel.value = activeGroupId || (groups[0] ? groups[0].id : "");
+        const defGid = activeGroupId || (groups[0] ? groups[0].id : "");
+        if (defGid) groupPickers.sched.add(defGid);
         document.getElementById("schedNameInput").value = "";
         document.getElementById("schedRangeSelect").value = "today";
         document.getElementById("schedPromptInput").value = "";
+        schedContentMode = "ai";
+        schedWechatDelivery = "none";
         schedKind = "daily";
-        document.getElementById("schedTimesInput").value = "12:30, 21:00";
+        schedTimesList = ["12:30", "21:00"];
         schedWeekdays = new Set([4]);
         renderSchedKindUI();
         if (templateId) applyScheduleTemplate(templateId);
       }
+      renderGroupPicker("sched");
       document.getElementById("scheduleModal").classList.add("open");
     }
 
     async function saveScheduleFromModal(runNow = false) {
       const id = document.getElementById("editSchedId").value.trim();
-      const group_id = document.getElementById("schedGroupSelect").value;
+      const group_ids = [...groupPickers.sched];
+      if (!group_ids.length) { showToast("请至少选择一个目标微信群", true); return; }
       const name = document.getElementById("schedNameInput").value.trim() || "定时群聊整理";
       const range = document.getElementById("schedRangeSelect").value;
       const prompt = document.getElementById("schedPromptInput").value.trim();
-      if (!prompt) { showToast("请填写 AI 整理要求", true); return; }
+      if (!prompt) { showToast(schedContentMode === "fixed" ? "请填写定时发送文案" : "请填写 AI 整理要求", true); return; }
 
       let schedule = { kind: schedKind };
       if (schedKind === "daily") {
-        const ts = document.getElementById("schedTimesInput").value.split(/[,，\s]+/).map(s => s.trim()).filter(s => /^\d{1,2}:\d{2}$/.test(s)).map(s => s.length === 4 ? "0" + s : s);
-        schedule.times = ts.length ? ts : ["21:00"];
+        schedule.times = schedTimesList.length ? [...schedTimesList] : ["21:00"];
       } else if (schedKind === "weekly") {
-        const t = document.getElementById("schedTimesInput").value.trim();
-        schedule.time = /^\d{1,2}:\d{2}$/.test(t) ? (t.length === 4 ? "0" + t : t) : "18:00";
+        schedule.time = schedTimesList[0] || "18:00";
         schedule.weekdays = schedWeekdays.size ? [...schedWeekdays] : [4];
       } else {
         schedule.hours = Number(document.getElementById("schedHoursSelect").value) || 4;
@@ -3054,7 +4600,7 @@
       const res = await fetch("/api/schedules/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, group_id, name, range, prompt, schedule, enabled: true, notify: true })
+        body: JSON.stringify({ id, group_id: group_ids[0], group_ids, name, range, content_mode: schedContentMode, wechat_delivery: schedWechatDelivery, prompt, schedule, enabled: true, notify: true })
       });
       const out = await res.json();
       if (!out.ok) { showToast(out.error || "保存失败", true); return; }
@@ -3062,26 +4608,586 @@
       if (runNow && out.task) {
         await fetch("/api/schedules/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: out.task.id }) });
         openScheduleRuns.add(out.task.id);
-        showToast(`已保存并开始试跑「${name}」，完成后自动通知`);
+        showToast(`已保存并开始试跑「${name}」（${group_ids.length} 个群）`);
       } else {
-        showToast(`定时任务「${name}」已启用`);
+        showToast(`定时任务「${name}」已启用（${group_ids.length} 个群）`);
       }
       activeView = "schedules";
       await fetchState(true);
     }
 
+    /* Send-to-WeChat Modal & Smart Reply Rule Modal */
+    function updateSendCharCount() {
+      const len = (document.getElementById("sendWechatText").value || "").length;
+      document.getElementById("sendWechatCharCount").textContent = `${len} 字`;
+    }
+
+    async function formatSendModalText(tone, silent = false) {
+      sendModalTone = tone;
+      const reqId = ++sendToneReqSeq;
+      document.querySelectorAll("#sendToneChips [data-send-tone]").forEach(b => b.classList.toggle("active", b.dataset.sendTone === tone));
+      const ta = document.getElementById("sendWechatText");
+      const st = document.getElementById("sendToneStatus");
+      const gids = [...groupPickers.send];
+      if (!gids.length && activeGroupId) gids.push(activeGroupId);
+      if (tone !== "clean") {
+        if (st) st.textContent = "正在按真人发微信口吻润色…";
+        if (!silent) ta.disabled = true;
+      } else if (st) {
+        st.textContent = "";
+      }
+      try {
+        const res = await fetch("/api/replies/format", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            group_ids: gids,
+            group_id: gids[0] || "",
+            text: sendModalRawSource,
+            tone,
+            user_intent: sendModalUserIntent
+          })
+        });
+        const out = await res.json();
+        if (reqId !== sendToneReqSeq) return;
+        if (out.text) ta.value = out.text;
+        if (!out.ok && out.error) showToast(out.error, true);
+      } finally {
+        if (reqId === sendToneReqSeq) {
+          ta.disabled = false;
+          if (st) st.textContent = tone === "human" ? "已结合意图按真人微信风格润色" : "";
+          updateSendCharCount();
+        }
+      }
+    }
+
+    async function openSendWechatModal(rawMarkdown, presetGroupId = "", autoHumanize = true, userIntent = "") {
+      if (!appState) return;
+      closeAllPopovers();
+      const groups = appState.groups || [];
+      groupPickers.send.clear();
+      const defGid = presetGroupId || activeGroupId || (groups[0] ? groups[0].id : "");
+      if (defGid) groupPickers.send.add(defGid);
+      renderGroupPicker("send");
+
+      sendModalRawSource = String(rawMarkdown || "");
+      sendModalUserIntent = String(userIntent || "");
+      document.getElementById("sendToneStatus").textContent = "";
+      document.getElementById("sendWechatModal").classList.add("open");
+
+      // Show clean unwrapped plain text immediately so modal never blanks, then auto-polish to human voice
+      await formatSendModalText("clean", true);
+      if (autoHumanize && appState.llm && appState.llm.has_api_key && sendModalRawSource.trim()) {
+        formatSendModalText("human", true);
+      }
+    }
+
+    function switchBotTab(tab) {
+      botActiveTab = tab || "persona";
+      document.querySelectorAll("#botTabBar [data-bot-tab]").forEach(b => b.classList.toggle("active", b.dataset.botTab === botActiveTab));
+      document.getElementById("botTabPersona").classList.toggle("active", botActiveTab === "persona");
+      document.getElementById("botTabKb").classList.toggle("active", botActiveTab === "kb");
+      document.getElementById("botTabTrigger").classList.toggle("active", botActiveTab === "trigger");
+    }
+
+    function markSandboxConfigDirty() {
+      if (botLastSimMsg && botSandboxTurns.length) {
+        const btn = document.getElementById("sbRetestBtn");
+        if (btn) btn.classList.add("show");
+      }
+      updateBotFootSummary();
+    }
+
+    function renderSandboxQuickChips() {
+      const host = document.getElementById("sbQuickChips");
+      if (!host) return;
+      const list = BOT_SANDBOX_PRESETS[botActiveTplId] || BOT_SANDBOX_PRESETS._default;
+      host.innerHTML = list.map(p => `<button type="button" class="mini-btn" data-sb-quick="${esc(p.text)}">${esc(p.label)}</button>`).join("");
+    }
+
+    function syncNumericPresetChips() {
+      const cdVal = String(document.getElementById("replyCooldownInput")?.value ?? "").trim();
+      const capVal = String(document.getElementById("replyDailyCapInput")?.value ?? "").trim();
+      document.querySelectorAll("#cooldownPresets [data-cd-val]").forEach(b => b.classList.toggle("active", b.dataset.cdVal === cdVal));
+      document.querySelectorAll("#dailyCapPresets [data-cap-val]").forEach(b => b.classList.toggle("active", b.dataset.capVal === capVal));
+    }
+
+    function updateBotFootSummary() {
+      const grpN = groupPickers.reply.size;
+      const docN = botBoundDocIds.size;
+      const qaN = botBoundQaIds.size;
+      const kbTotal = docN + qaN;
+      const cdRaw = document.getElementById("replyCooldownInput")?.value;
+      const cdNum = cdRaw === "" || cdRaw == null ? 60 : Math.max(0, Number(cdRaw) || 0);
+      const capNum = Math.max(1, Number(document.getElementById("replyDailyCapInput")?.value) || 15);
+
+      const tGrp = document.getElementById("tabCntGroups");
+      if (tGrp) tGrp.textContent = `${grpN}群`;
+      const tKb = document.getElementById("tabCntKb");
+      if (tKb) tKb.textContent = String(kbTotal);
+      const docSub = document.getElementById("kbDocsBoundSub");
+      if (docSub) docSub.textContent = `已勾选 ${docN} 份`;
+
+      const readyEl = document.getElementById("botReadyPills");
+      if (readyEl) {
+        const grpPill = grpN > 0
+          ? `<button type="button" class="ready-pill ok" data-jump-bot-tab="persona">✓ ${grpN} 个群</button>`
+          : `<button type="button" class="ready-pill warn" data-jump-bot-tab="persona">⚠ 待选群</button>`;
+        const kbPill = kbTotal > 0
+          ? `<button type="button" class="ready-pill ok" data-jump-bot-tab="kb">📚 ${docN}文档 · ${qaN}问答</button>`
+          : `<button type="button" class="ready-pill" data-jump-bot-tab="kb">📚 未绑资料</button>`;
+        const sendLabel = replySendMode === "auto" ? `自动发 · ${cdNum}s / ${capNum}次` : "人工确认";
+        const sendPill = `<button type="button" class="ready-pill" data-jump-bot-tab="trigger">${esc(sendLabel)}</button>`;
+        readyEl.innerHTML = grpPill + kbPill + sendPill;
+      }
+
+      const sbAv = document.getElementById("sbBotAvatar");
+      const sbNm = document.getElementById("sbBotName");
+      const sbSnap = document.getElementById("sbConfigSnap");
+      if (sbAv) sbAv.textContent = botAvatar || "🤖";
+      if (sbNm) sbNm.textContent = (document.getElementById("replyRuleNameInput").value || "").trim() || "智能机器人";
+      if (sbSnap) {
+        const trigShort = { smart_intent: "智能门控", keywords: "关键词/@", full_semantic: "全量语义" }[replyTrigKind] || "智能门控";
+        const fbShort = botFallbackPolicy === "silent" ? "查无静默" : "查无转人工";
+        sbSnap.textContent = `${trigShort} · ${kbTotal}项资料 · ${fbShort}`;
+      }
+      syncNumericPresetChips();
+    }
+
+    function renderBotAvatars() {
+      const list = (appState && appState.bot_avatars) || ["🤖", "🩺", "💼", "🛡️", "💬", "🎯", "⚡", "📚"];
+      const host = document.getElementById("botAvatarPicker");
+      if (!host) return;
+      host.innerHTML = list.map(a => `<button type="button" class="av-btn ${a === botAvatar ? "active" : ""}" data-pick-avatar="${esc(a)}">${esc(a)}</button>`).join("");
+    }
+
+    function renderBotKnowledgeLists() {
+      const kb = (appState && appState.knowledge_bases) || { docs: [], qa_pairs: [] };
+      const docs = kb.docs || [];
+      const qas = kb.qa_pairs || [];
+
+      const validDocIds = new Set(docs.map(d => d.id));
+      for (const id of [...botBoundDocIds]) { if (!validDocIds.has(id)) botBoundDocIds.delete(id); }
+      const validQaIds = new Set(qas.map(q => q.id));
+      for (const id of [...botBoundQaIds]) { if (!validQaIds.has(id)) botBoundQaIds.delete(id); }
+
+      const docsEl = document.getElementById("kbDocsList");
+      if (docsEl) {
+        if (!docs.length) {
+          docsEl.innerHTML = `<div style="font-size:12px;color:var(--text-3);padding:4px 2px">暂无已上传资料，点右上角「+ 上传资料」即可导入产品手册、价目表或制度文件</div>`;
+        } else {
+          docsEl.innerHTML = docs.map(d => {
+            const bound = botBoundDocIds.has(d.id);
+            const charsLbl = d.chars >= 10000 ? `${(d.chars / 10000).toFixed(1)}万字` : `${d.chars || 0}字`;
+            return `
+              <div class="kb-row ${bound ? "bound" : ""}">
+                <label class="kb-row-left">
+                  <input type="checkbox" ${bound ? "checked" : ""} data-toggle-kb-doc="${esc(d.id)}" />
+                  <div style="min-width:0;flex:1">
+                    <div class="kb-row-title" title="${esc(d.name)}">${esc(d.name)}</div>
+                    <div class="kb-row-meta">${charsLbl} · ${d.chunk_count || 0} 个切片 · ${fmtTime(d.updated_at)}</div>
+                  </div>
+                </label>
+                <div class="kb-row-acts">
+                  <button type="button" class="kb-icon-btn del" data-del-kb-doc="${esc(d.id)}" title="从本地知识库永久删除">×</button>
+                </div>
+              </div>
+            `;
+          }).join("");
+        }
+      }
+
+      const qasEl = document.getElementById("kbQasList");
+      if (qasEl) {
+        if (!qas.length) {
+          qasEl.innerHTML = `<div style="font-size:12px;color:var(--text-3);padding:4px 2px">暂无标准问答，高频问题（如报价、质保、地址）建议录成标准问答对</div>`;
+        } else {
+          qasEl.innerHTML = qas.map(q => {
+            const bound = botBoundQaIds.has(q.id);
+            return `
+              <div class="kb-row ${bound ? "bound" : ""}">
+                <label class="kb-row-left">
+                  <input type="checkbox" ${bound ? "checked" : ""} data-toggle-kb-qa="${esc(q.id)}" />
+                  <div style="min-width:0;flex:1">
+                    <div class="kb-row-title" title="${esc(q.q)}">问：${esc(q.q)}</div>
+                    <div class="kb-row-meta" title="${esc(q.a)}">答：${esc(q.a)}</div>
+                  </div>
+                </label>
+                <div class="kb-row-acts">
+                  <button type="button" class="kb-icon-btn" data-edit-kb-qa="${esc(q.id)}" title="编辑问答">✎</button>
+                  <button type="button" class="kb-icon-btn del" data-del-kb-qa="${esc(q.id)}" title="删除问答">×</button>
+                </div>
+              </div>
+            `;
+          }).join("");
+        }
+      }
+      updateBotFootSummary();
+    }
+
+    function renderBotSandbox() {
+      const host = document.getElementById("botSandboxStream");
+      if (!host) return;
+      if (!botSandboxTurns.length && !botSandboxBusy) {
+        host.innerHTML = `
+          <div style="margin:auto;text-align:center;padding:18px 12px;color:var(--text-2);font-size:12.5px;line-height:1.6">
+            <div style="font-size:26px;margin-bottom:6px">${esc(botAvatar || "🤖")}</div>
+            <div style="font-weight:600;color:var(--text);margin-bottom:4px">10 秒验证机器人效果</div>
+            <div>点下方快捷测试句，立刻看清「答疑命中 / 滤水话 / 防胡编」的真实表现。</div>
+          </div>
+        `;
+        return;
+      }
+      const html = botSandboxTurns.map(t => {
+        if (t.role === "user") {
+          return `<div class="sb-user">${esc(t.text)}</div>`;
+        }
+        const r = t.res || {};
+        let badge = "";
+        let reasonText = r.ok ? (r.reason || "") : (r.error || "试聊失败");
+        if (!r.ok) {
+          badge = `<span class="st-pill st-drop">调用异常</span>`;
+        } else if (!r.stage0_passed) {
+          badge = `<span class="st-pill st-sold">🔇 本地过滤 · 0 Token</span>`;
+          reasonText = reasonText || "已识别为水话或未命中规则，未调 AI";
+        } else if (r.fallback_action === "silent") {
+          badge = `<span class="st-pill st-sold">🛡️ 查无依据 · 已静默</span>`;
+          reasonText = reasonText || "资料与群聊均无记录，已静默防编造";
+        } else if (!r.should_reply) {
+          badge = `<span class="st-pill st-sold">🔇 AI 判定不打扰</span>`;
+        } else if (r.fallback_action === "force_confirm") {
+          badge = `<span class="st-pill st-warn">⚠ 拿不准 · 转人工</span>`;
+          reasonText = reasonText || "已拦截自动发，改为人工待确认草稿";
+        } else if (r.cited_kb && r.cited_kb.length) {
+          badge = `<span class="st-pill st-done">✓ 知识命中 · 将回复</span>`;
+        } else {
+          badge = `<span class="st-pill st-done">✓ 触发回复</span>`;
+        }
+        const ms = r.elapsed_ms ? `${(r.elapsed_ms / 1000).toFixed(1)}s` : "";
+        return `
+          <div class="sb-bot">
+            <div class="sb-meta">${badge}<span style="color:var(--text-3)">${ms}</span></div>
+            <div class="sb-reason">${esc(reasonText)}</div>
+            ${renderCiteChipsHtml(r.cited_kb)}
+            ${r.reply ? `<div class="sb-reply">${esc(r.reply)}</div>` : ""}
+          </div>
+        `;
+      });
+      if (botSandboxBusy) {
+        html.push(`<div class="sb-bot"><div style="display:inline-flex;align-items:center;gap:7px;color:var(--text-2)"><span class="spinner"></span><span>正在检索知识库并判读意图…</span></div></div>`);
+      }
+      host.innerHTML = html.join("");
+      host.scrollTop = host.scrollHeight;
+    }
+
+    function buildBotPayloadFromModal() {
+      const group_ids = [...groupPickers.reply];
+      const persona = document.getElementById("replyInstructionInput").value.trim();
+      const rawCd = document.getElementById("replyCooldownInput").value;
+      const cooldown_sec = rawCd === "" ? 60 : Math.max(0, Math.min(86400, Math.round(Number(rawCd) || 0)));
+      const rawCap = document.getElementById("replyDailyCapInput").value;
+      const daily_cap = Math.max(1, Math.min(999, Math.round(Number(rawCap) || 15)));
+      return {
+        id: document.getElementById("editReplyRuleId").value.trim(),
+        avatar: botAvatar || "🤖",
+        name: document.getElementById("replyRuleNameInput").value.trim() || "智能机器人",
+        bio: document.getElementById("botBioInput").value.trim(),
+        engine_mode: "local",
+        group_id: group_ids[0] || "",
+        group_ids,
+        trigger_kind: replyTrigKind,
+        keywords: document.getElementById("replyKeywordsInput").value.trim(),
+        persona,
+        instruction: persona,
+        boundaries: document.getElementById("botBoundariesInput").value.trim(),
+        tone_style: botToneStyle,
+        kb_doc_ids: [...botBoundDocIds],
+        kb_qa_ids: [...botBoundQaIds],
+        use_ledgers: document.getElementById("botUseLedgersChk").checked,
+        strict_grounding: document.getElementById("botStrictGroundChk").checked,
+        fallback_policy: botFallbackPolicy,
+        send_mode: replySendMode,
+        cooldown_sec,
+        daily_cap,
+        enabled: true
+      };
+    }
+
+    async function runBotSandboxTest(presetText = "") {
+      const inp = document.getElementById("sbSimInput");
+      const msg = (presetText || inp.value || "").trim();
+      if (!msg || botSandboxBusy) return;
+      if (!presetText) inp.value = "";
+      botLastSimMsg = msg;
+      document.getElementById("sbRetestBtn")?.classList.remove("show");
+      botSandboxTurns.push({ role: "user", text: msg });
+      botSandboxBusy = true;
+      renderBotSandbox();
+      try {
+        const bot = buildBotPayloadFromModal();
+        const res = await fetch("/api/replies/test_bot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bot,
+            sender: "",
+            message: msg,
+            group_id: bot.group_ids[0] || activeGroupId || "",
+            chat_type: botSandboxChatType
+          })
+        });
+        const out = await res.json();
+        botSandboxTurns.push({ role: "bot", res: out });
+      } catch (err) {
+        botSandboxTurns.push({ role: "bot", res: { ok: false, error: "请求中断，请重试" } });
+      } finally {
+        botSandboxBusy = false;
+        renderBotSandbox();
+      }
+    }
+
+    function renderReplyModalState() {
+      renderBotAvatars();
+      document.querySelectorAll("#replyTplChips [data-fill-reply-tpl]").forEach(b => b.classList.toggle("active", b.dataset.fillReplyTpl === botActiveTplId));
+      document.querySelectorAll("#botToneSeg [data-btone]").forEach(b => b.classList.toggle("active", b.dataset.btone === botToneStyle));
+      document.querySelectorAll("#replyTrigSeg [data-rtrig]").forEach(b => b.classList.toggle("active", b.dataset.rtrig === replyTrigKind));
+      document.querySelectorAll("#botFallbackSeg [data-bfall]").forEach(b => b.classList.toggle("active", b.dataset.bfall === botFallbackPolicy));
+      document.querySelectorAll("#replyModeSeg button").forEach(b => b.classList.toggle("active", b.dataset.rmode === replySendMode));
+
+      document.getElementById("trigModeDesc").textContent = BOT_TRIG_DESCS[replyTrigKind] || "";
+      document.getElementById("fallbackModeDesc").textContent = BOT_FALLBACK_DESCS[botFallbackPolicy] || "";
+      document.getElementById("sendModeDesc").textContent = BOT_SEND_DESCS[replySendMode] || "";
+
+      const kwField = document.getElementById("replyKeywordsField");
+      const kwLbl = document.getElementById("replyKeywordsLabel");
+      if (replyTrigKind === "keywords") {
+        kwField.style.display = "block";
+        kwLbl.textContent = "触发词 / @称呼（逗号分隔，命中即触发）";
+      } else if (replyTrigKind === "smart_intent") {
+        kwField.style.display = "block";
+        kwLbl.textContent = "必触发词 / @称呼（可选，逗号分隔；即便短句也会放行给 AI）";
+      } else {
+        kwField.style.display = "none";
+      }
+      document.getElementById("replyAutoGuardRow").style.display = replySendMode === "auto" ? "grid" : "none";
+      renderSandboxQuickChips();
+      updateBotFootSummary();
+    }
+
+    function applyReplyTemplate(tplId) {
+      const tpl = ((appState && appState.reply_templates) || []).find(t => t.id === tplId);
+      if (!tpl) return;
+      botActiveTplId = tplId;
+      botAvatar = tpl.avatar || "🤖";
+      document.getElementById("replyRuleNameInput").value = tpl.name || "";
+      document.getElementById("botBioInput").value = tpl.bio || tpl.desc || "";
+      document.getElementById("replyInstructionInput").value = tpl.persona || tpl.instruction || "";
+      document.getElementById("botBoundariesInput").value = tpl.boundaries || "";
+      document.getElementById("botAdvDetails").open = Boolean((tpl.boundaries || "").trim());
+      botToneStyle = tpl.tone_style || "natural";
+      replyTrigKind = tpl.trigger_kind || "smart_intent";
+      document.getElementById("replyKeywordsInput").value = (tpl.keywords || []).join(", ");
+      botFallbackPolicy = tpl.fallback_policy || "silent";
+      document.getElementById("botUseLedgersChk").checked = tpl.use_ledgers !== false;
+      document.getElementById("botStrictGroundChk").checked = tpl.strict_grounding !== false;
+      replySendMode = tpl.send_mode || "confirm";
+      document.getElementById("replyCooldownInput").value = String(tpl.cooldown_sec ?? 60);
+      document.getElementById("replyDailyCapInput").value = String(tpl.daily_cap ?? 15);
+      renderReplyModalState();
+      renderBotSandbox();
+      markSandboxConfigDirty();
+    }
+
+    function openReplyRuleModal(ruleId = "", templateId = "", focusSandbox = false) {
+      if (!appState) return;
+      closeAllPopovers();
+      const groups = appState.groups || [];
+      const tpls = appState.reply_templates || [];
+      const tplShort = {
+        medical_faq: "医疗/产品答疑",
+        sales_copilot: "销售报价跟单",
+        community_mgr: "社群/活动管家",
+        personal_twin: "个人微信分身"
+      };
+      document.getElementById("replyTplChips").innerHTML = tpls.map(t => `<button type="button" class="model-chip" data-fill-reply-tpl="${esc(t.id)}">${esc(t.avatar || "🤖")} ${esc(tplShort[t.id] || t.name)}</button>`).join("");
+
+      const existing = ruleId ? (appState.reply_rules || []).find(r => r.id === ruleId) : null;
+      document.getElementById("replyRuleModalTitle").textContent = existing ? "配置智能机器人" : "创建智能机器人";
+      document.getElementById("editReplyRuleId").value = existing ? existing.id : "";
+      document.getElementById("kbQaEditor").classList.remove("open");
+      document.getElementById("sbRetestBtn")?.classList.remove("show");
+
+      groupPickers.reply.clear();
+      botBoundDocIds.clear();
+      botBoundQaIds.clear();
+      botSandboxTurns = [];
+      botSandboxBusy = false;
+      botLastSimMsg = "";
+      botActiveTplId = templateId || "";
+      switchBotTab("persona");
+
+      if (existing) {
+        const initIds = getItemGroupIds(existing);
+        (initIds.length ? initIds : (activeGroupId ? [activeGroupId] : [])).forEach(id => groupPickers.reply.add(id));
+        (existing.kb_doc_ids || []).forEach(id => botBoundDocIds.add(id));
+        (existing.kb_qa_ids || []).forEach(id => botBoundQaIds.add(id));
+        botAvatar = existing.avatar || "🤖";
+        document.getElementById("replyRuleNameInput").value = existing.name || "";
+        document.getElementById("botBioInput").value = existing.bio || "";
+        document.getElementById("replyInstructionInput").value = existing.persona || existing.instruction || "";
+        document.getElementById("botBoundariesInput").value = existing.boundaries || "";
+        document.getElementById("botAdvDetails").open = Boolean((existing.boundaries || "").trim());
+        botToneStyle = existing.tone_style || "natural";
+        replyTrigKind = (existing.trigger_kind === "any" ? "full_semantic" : existing.trigger_kind) || "smart_intent";
+        document.getElementById("replyKeywordsInput").value = (existing.keywords || []).join(", ");
+        botFallbackPolicy = existing.fallback_policy || "silent";
+        document.getElementById("botUseLedgersChk").checked = existing.use_ledgers !== false;
+        document.getElementById("botStrictGroundChk").checked = existing.strict_grounding !== false;
+        replySendMode = existing.send_mode || "confirm";
+        document.getElementById("replyCooldownInput").value = String(existing.cooldown_sec ?? 60);
+        document.getElementById("replyDailyCapInput").value = String(existing.daily_cap ?? 15);
+      } else {
+        const defGid = activeGroupId || (groups[0] ? groups[0].id : "");
+        if (defGid) groupPickers.reply.add(defGid);
+        botAvatar = "🤖";
+        document.getElementById("replyRuleNameInput").value = "";
+        document.getElementById("botBioInput").value = "";
+        document.getElementById("replyInstructionInput").value = "你是专业、自然的微信群智能助手，结合上传的知识库、标准问答与群聊记录，用真人打字口吻精准答疑。";
+        document.getElementById("botBoundariesInput").value = "不编造未在知识库或群记录中出现过的价格、参数、证号或交期承诺。";
+        document.getElementById("botAdvDetails").open = false;
+        botToneStyle = "natural";
+        replyTrigKind = "smart_intent";
+        document.getElementById("replyKeywordsInput").value = "多少钱, 参数, 质保, 怎么买, 售后";
+        botFallbackPolicy = "silent";
+        document.getElementById("botUseLedgersChk").checked = true;
+        document.getElementById("botStrictGroundChk").checked = true;
+        replySendMode = "confirm";
+        document.getElementById("replyCooldownInput").value = "60";
+        document.getElementById("replyDailyCapInput").value = "15";
+        if (templateId) applyReplyTemplate(templateId);
+      }
+      renderGroupPicker("reply");
+      renderBotKnowledgeLists();
+      renderReplyModalState();
+      renderBotSandbox();
+      document.getElementById("replyRuleModal").classList.add("open");
+      if (focusSandbox) setTimeout(() => document.getElementById("sbSimInput").focus(), 120);
+    }
+
+    async function saveReplyRuleFromModal() {
+      const payload = buildBotPayloadFromModal();
+      if (!payload.group_ids.length) {
+        switchBotTab("persona");
+        showToast("请至少选择一个适用微信群", true);
+        return;
+      }
+      if (payload.trigger_kind === "keywords" && !payload.keywords) {
+        switchBotTab("trigger");
+        showToast("关键词模式下请至少填写一个关键词", true);
+        return;
+      }
+      const res = await fetch("/api/replies/rules/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const out = await res.json();
+      if (!out.ok) { showToast(out.error || "保存失败", true); return; }
+      document.getElementById("replyRuleModal").classList.remove("open");
+      showToast(`已保存机器人「${payload.name}」（绑定 ${payload.group_ids.length} 个群）`);
+      activeView = "replies";
+      await fetchState(true);
+    }
+
+    async function deliverWechatAction(groupIdOrIds, text, mode, draftId = "") {
+      if (!text || !text.trim()) { showToast("发送内容不能为空", true); return false; }
+      const group_ids = Array.isArray(groupIdOrIds) ? groupIdOrIds.filter(Boolean) : (groupIdOrIds ? [groupIdOrIds] : []);
+      if (!group_ids.length) { showToast("请至少选择一个目标微信群", true); return false; }
+      const res = await fetch("/api/wechat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ group_id: group_ids[0], group_ids, text: text.trim(), mode, draft_id: draftId })
+      });
+      const out = await res.json();
+      if (!out.ok) {
+        showToast(out.error || "微信操作失败", true);
+        await fetchState(true);
+        return Boolean(out.partial);
+      }
+      if (group_ids.length > 1) {
+        showToast(mode === "send" ? `已群发到 ${out.sent_count || group_ids.length} 个微信群` : `已依次填入 ${out.sent_count || group_ids.length} 个群的输入框`);
+      } else {
+        showToast(mode === "send" ? `已发送到微信群「${out.title || ""}」` : `已填入微信输入框，按回车即可发送`);
+      }
+      await fetchState(true);
+      return true;
+    }
+
     /* Global Events */
     document.addEventListener("click", async e => {
-      // Close status menu on outside click
+      // Close popovers on outside click
       if (!e.target.closest("#activeGroupStatus") && !e.target.closest("#statusPopMenu")) {
         document.getElementById("statusPopMenu").classList.remove("open");
       }
+      if (!e.target.closest("#backfillWrap")) {
+        document.getElementById("backfillPopMenu").classList.remove("open");
+      }
 
-      const vtab = e.target.closest(".view-tab[data-view]");
-      if (vtab) {
-        activeView = vtab.dataset.view;
-        if (activeView !== "chat") document.getElementById("appShell").classList.remove("show-feed");
-        if (appState) renderModeSwitch(appState, true);
+      const closeModalBtn = e.target.closest("[data-close-modal]");
+      if (closeModalBtn) {
+        const m = document.getElementById(closeModalBtn.dataset.closeModal);
+        if (m) m.classList.remove("open");
+        return;
+      }
+
+      // Multi-Group Chip Picker clicks
+      const gpChip = e.target.closest("[data-gp-key][data-gp-gid]");
+      if (gpChip) {
+        const key = gpChip.dataset.gpKey;
+        const gid = gpChip.dataset.gpGid;
+        const set = groupPickers[key];
+        if (set) {
+          if (set.has(gid)) set.delete(gid); else set.add(gid);
+          renderGroupPicker(key);
+        }
+        return;
+      }
+      const gpAll = e.target.closest("[data-gp-all]");
+      if (gpAll && appState) {
+        const key = gpAll.dataset.gpAll;
+        const set = groupPickers[key];
+        if (set) {
+          (appState.groups || []).forEach(g => set.add(g.id));
+          renderGroupPicker(key);
+        }
+        return;
+      }
+      const gpClear = e.target.closest("[data-gp-clear]");
+      if (gpClear) {
+        const key = gpClear.dataset.gpClear;
+        const set = groupPickers[key];
+        if (set) {
+          set.clear();
+          renderGroupPicker(key);
+        }
+        return;
+      }
+
+      const navItem = e.target.closest("#globalNav .nav-item[data-view]");
+      if (navItem) {
+        closeAllPopovers();
+        activeView = navItem.dataset.view;
+        document.getElementById("appShell").classList.remove("show-feed");
+        document.getElementById("toggleFeedBtn").textContent = "原记录";
+        if (appState) { renderSidebar(appState); renderModeSwitch(appState, true); }
+        return;
+      }
+
+      const rmTime = e.target.closest("[data-rm-stime]");
+      if (rmTime) {
+        schedTimesList.splice(Number(rmTime.dataset.rmStime), 1);
+        if (!schedTimesList.length) schedTimesList = ["21:00"];
+        renderSchedTimeChips();
         return;
       }
 
@@ -3178,6 +5284,133 @@
         }
         return;
       }
+      const sendTbl = e.target.closest("[data-send-tbl]");
+      if (sendTbl) {
+        const tbl = renderedTablesRegistry[Number(sendTbl.dataset.sendTbl)];
+        if (tbl) {
+          const md = [
+            "| " + tbl.headers.join(" | ") + " |",
+            "| " + tbl.headers.map(() => "---").join(" | ") + " |",
+            ...tbl.rows.map(r => "| " + tbl.headers.map((_, i) => r[i] ?? "").join(" | ") + " |")
+          ].join("\n");
+          openSendWechatModal(md, activeGroupId);
+        }
+        return;
+      }
+
+      // Smart Bot Builder 3-Tab, Presets, Shared KB & Sandbox interactions
+      const botTabBtn = e.target.closest("[data-bot-tab]");
+      if (botTabBtn) { switchBotTab(botTabBtn.dataset.botTab); return; }
+      const jumpTabBtn = e.target.closest("[data-jump-bot-tab]");
+      if (jumpTabBtn) { switchBotTab(jumpTabBtn.dataset.jumpBotTab); return; }
+      const cdPreset = e.target.closest("[data-cd-val]");
+      if (cdPreset) {
+        document.getElementById("replyCooldownInput").value = cdPreset.dataset.cdVal;
+        markSandboxConfigDirty();
+        return;
+      }
+      const capPreset = e.target.closest("[data-cap-val]");
+      if (capPreset) {
+        document.getElementById("replyDailyCapInput").value = capPreset.dataset.capVal;
+        markSandboxConfigDirty();
+        return;
+      }
+      const pickAv = e.target.closest("[data-pick-avatar]");
+      if (pickAv) { botAvatar = pickAv.dataset.pickAvatar; renderReplyModalState(); renderBotSandbox(); return; }
+      const delKbDoc = e.target.closest("[data-del-kb-doc]");
+      if (delKbDoc) {
+        const did = delKbDoc.dataset.delKbDoc;
+        await fetch("/api/kb/doc/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: did }) });
+        botBoundDocIds.delete(did);
+        showToast("已删除知识库文档");
+        await fetchState(true);
+        renderBotKnowledgeLists();
+        return;
+      }
+      const editKbQa = e.target.closest("[data-edit-kb-qa]");
+      if (editKbQa && appState) {
+        const qa = ((appState.knowledge_bases && appState.knowledge_bases.qa_pairs) || []).find(x => x.id === editKbQa.dataset.editKbQa);
+        if (qa) {
+          document.getElementById("kbEditQaId").value = qa.id;
+          document.getElementById("kbQaQInput").value = qa.q || "";
+          document.getElementById("kbQaAInput").value = qa.a || "";
+          document.getElementById("kbQaKwInput").value = (qa.keywords || []).join(", ");
+          document.getElementById("kbQaEditor").classList.add("open");
+        }
+        return;
+      }
+      const delKbQa = e.target.closest("[data-del-kb-qa]");
+      if (delKbQa) {
+        const qid = delKbQa.dataset.delKbQa;
+        await fetch("/api/kb/qa/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: qid }) });
+        botBoundQaIds.delete(qid);
+        showToast("已删除标准问答");
+        await fetchState(true);
+        renderBotKnowledgeLists();
+        return;
+      }
+      const sbQuick = e.target.closest("[data-sb-quick]");
+      if (sbQuick) { runBotSandboxTest(sbQuick.dataset.sbQuick); return; }
+
+      const useRepTpl = e.target.closest("[data-use-reply-tpl]");
+      if (useRepTpl) { openReplyRuleModal("", useRepTpl.dataset.useReplyTpl); return; }
+      const fillRepTpl = e.target.closest("[data-fill-reply-tpl]");
+      if (fillRepTpl) { applyReplyTemplate(fillRepTpl.dataset.fillReplyTpl); return; }
+      if (e.target.id === "emptyNewReplyRuleBtn") { openReplyRuleModal(); return; }
+      if (e.target.id === "clearReplyHistoryBtn") {
+        await fetch("/api/replies/drafts/clear_history", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        showToast("已清空回复历史");
+        await fetchState(true);
+        return;
+      }
+      if (e.target.closest("[data-resume-auto]")) {
+        await fetch("/api/replies/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paused: false }) });
+        showToast("已恢复倒计时自动发送");
+        await fetchState(true);
+        return;
+      }
+      const editRep = e.target.closest("[data-edit-reply]");
+      if (editRep) { openReplyRuleModal(editRep.dataset.editReply, "", editRep.dataset.focusSandbox === "1"); return; }
+      const delRep = e.target.closest("[data-del-reply]");
+      if (delRep) {
+        await fetch("/api/replies/rules/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: delRep.dataset.delReply }) });
+        showToast("已删除智能机器人");
+        await fetchState(true);
+        return;
+      }
+      const dFill = e.target.closest("[data-draft-fill]");
+      if (dFill) {
+        const did = dFill.dataset.draftFill;
+        const ta = document.getElementById(`draftTxt_${did}`);
+        await deliverWechatAction(dFill.dataset.draftGid, ta ? ta.value : "", "fill", did);
+        return;
+      }
+      const dSend = e.target.closest("[data-draft-send]");
+      if (dSend) {
+        const did = dSend.dataset.draftSend;
+        const ta = document.getElementById(`draftTxt_${did}`);
+        await deliverWechatAction(dSend.dataset.draftGid, ta ? ta.value : "", "send", did);
+        return;
+      }
+      const dDismiss = e.target.closest("[data-draft-dismiss]");
+      if (dDismiss) {
+        await fetch("/api/replies/drafts/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: dDismiss.dataset.draftDismiss, action: "dismiss" }) });
+        await fetchState(true);
+        return;
+      }
+      const dCancelAuto = e.target.closest("[data-draft-cancel-auto]");
+      if (dCancelAuto) {
+        await fetch("/api/replies/drafts/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: dCancelAuto.dataset.draftCancelAuto, action: "cancel_auto" }) });
+        showToast("已取消倒计时，保留为人工确认草稿");
+        await fetchState(true);
+        return;
+      }
+      const reuseDraft = e.target.closest("[data-reuse-draft]");
+      if (reuseDraft && appState) {
+        const d = (appState.reply_drafts || []).find(x => x.id === reuseDraft.dataset.reuseDraft);
+        if (d) openSendWechatModal(d.draft_text || "", d.group_id || activeGroupId, false);
+        return;
+      }
 
       const jumpLedger = e.target.closest("[data-jump-ledger]");
       if (jumpLedger && appState) {
@@ -3248,17 +5481,41 @@
         await fetch("/api/schedules/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: tg.dataset.toggleSched }) });
         showToast(tg.checked ? "定时任务已开启" : "定时任务已暂停");
         await fetchState(true);
+        return;
+      }
+      const rtg = e.target.closest("[data-toggle-reply]");
+      if (rtg) {
+        await fetch("/api/replies/rules/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: rtg.dataset.toggleReply }) });
+        showToast(rtg.checked ? "智能机器人已启用" : "智能机器人已暂停");
+        await fetchState(true);
+        return;
+      }
+      const kbDocChk = e.target.closest("[data-toggle-kb-doc]");
+      if (kbDocChk) {
+        const id = kbDocChk.dataset.toggleKbDoc;
+        if (kbDocChk.checked) botBoundDocIds.add(id); else botBoundDocIds.delete(id);
+        renderBotKnowledgeLists();
+        markSandboxConfigDirty();
+        return;
+      }
+      const kbQaChk = e.target.closest("[data-toggle-kb-qa]");
+      if (kbQaChk) {
+        const id = kbQaChk.dataset.toggleKbQa;
+        if (kbQaChk.checked) botBoundQaIds.add(id); else botBoundQaIds.delete(id);
+        renderBotKnowledgeLists();
+        markSandboxConfigDirty();
       }
     });
 
     document.addEventListener("keydown", e => {
       if (e.key === "Escape") {
         document.querySelectorAll(".modal-mask.open").forEach(m => m.classList.remove("open"));
-        closeDockGuidePopover(false);
-        document.getElementById("statusPopMenu").classList.remove("open");
+        closeAllPopovers();
       }
-      if (!e.target.closest("#backfillWrap")) {
-        document.getElementById("backfillPopMenu").classList.remove("open");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (activeView === "chat") document.getElementById("questionInput").focus();
+        else if (activeView === "ledgers") document.getElementById("ledgerSearch").focus();
       }
     });
 
@@ -3343,13 +5600,26 @@
     document.getElementById("dismissDockGuideBtn").addEventListener("click", () => closeDockGuidePopover(true));
 
     document.getElementById("toggleFeedBtn").addEventListener("click", e => {
+      closeAllPopovers();
       const shown = document.getElementById("appShell").classList.toggle("show-feed");
       e.target.textContent = shown ? "收起原记录" : "原记录";
+    });
+    document.getElementById("closeFeedBtn").addEventListener("click", () => {
+      document.getElementById("appShell").classList.remove("show-feed");
+      document.getElementById("toggleFeedBtn").textContent = "原记录";
     });
     document.getElementById("clearChatBtn").addEventListener("click", async () => {
       if (!activeGroupId) return;
       await fetch("/api/chat/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ group_id: activeGroupId }) });
       showToast("已清空当前群对话");
+      await fetchState(true);
+    });
+    document.getElementById("newDailyMsgTopBtn").addEventListener("click", () => openScheduleModal("", "daily_fixed_msg"));
+    document.getElementById("newReplyRuleTopBtn").addEventListener("click", () => openReplyRuleModal());
+    document.getElementById("toggleAutoReplyPauseBtn").addEventListener("click", async () => {
+      const nextPaused = !(appState && appState.reply_auto_paused);
+      await fetch("/api/replies/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paused: nextPaused }) });
+      showToast(nextPaused ? "已暂停自动发送（草稿转为人工确认）" : "已恢复倒计时自动发送");
       await fetchState(true);
     });
     document.getElementById("newScheduleTopBtn").addEventListener("click", () => openScheduleModal());
@@ -3418,7 +5688,9 @@
       }
       const item = e.target.closest("[data-select-group]");
       if (item) {
+        closeAllPopovers();
         activeGroupId = item.dataset.selectGroup;
+        activeView = "chat";
         localStorage.setItem("wx_ai_active_gid", activeGroupId);
         await fetchState(true);
       }
@@ -3497,8 +5769,29 @@
       await fetchState(true);
     });
 
-    /* Schedule Modal Controls */
+    /* Schedule Modal & Reply Modals Controls */
     document.getElementById("schedKindSeg").addEventListener("click", e => { const b = e.target.closest("button[data-skind]"); if (b) { schedKind = b.dataset.skind; renderSchedKindUI(); } });
+    document.getElementById("schedContentModeSeg").addEventListener("click", e => {
+      const b = e.target.closest("button[data-scmode]");
+      if (!b) return;
+      schedContentMode = b.dataset.scmode;
+      if (schedContentMode === "fixed" && schedWechatDelivery === "none") schedWechatDelivery = "auto_send";
+      renderSchedKindUI();
+    });
+    document.getElementById("schedDeliverySeg").addEventListener("click", e => {
+      const b = e.target.closest("button[data-sdel]");
+      if (!b) return;
+      schedWechatDelivery = b.dataset.sdel;
+      renderSchedKindUI();
+    });
+    document.getElementById("addSchedTimeBtn").addEventListener("click", () => {
+      const val = (document.getElementById("schedTimePicker").value || "").trim();
+      if (!/^\d{2}:\d{2}$/.test(val)) return;
+      if (schedKind === "weekly") schedTimesList = [val];
+      else if (!schedTimesList.includes(val)) schedTimesList.push(val);
+      schedTimesList.sort();
+      renderSchedTimeChips();
+    });
     document.getElementById("schedWeekdays").addEventListener("click", e => {
       const b = e.target.closest(".wd-btn");
       if (!b) return;
@@ -3510,6 +5803,130 @@
     document.getElementById("scheduleModal").addEventListener("click", e => { if (e.target.id === "scheduleModal") e.target.classList.remove("open"); });
     document.getElementById("saveSchedBtn").addEventListener("click", () => saveScheduleFromModal(false));
     document.getElementById("saveAndRunSchedBtn").addEventListener("click", () => saveScheduleFromModal(true));
+
+    document.getElementById("sendToneChips").addEventListener("click", e => {
+      const b = e.target.closest("[data-send-tone]");
+      if (b) formatSendModalText(b.dataset.sendTone);
+    });
+    document.getElementById("sendWechatText").addEventListener("input", updateSendCharCount);
+    document.getElementById("sendWechatModal").addEventListener("click", e => { if (e.target.id === "sendWechatModal") e.target.classList.remove("open"); });
+    document.getElementById("sendWechatCopyBtn").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(document.getElementById("sendWechatText").value || "");
+      showToast("微信排版纯文本已复制");
+    });
+    document.getElementById("sendWechatFillBtn").addEventListener("click", async () => {
+      const ok = await deliverWechatAction([...groupPickers.send], document.getElementById("sendWechatText").value, "fill");
+      if (ok) document.getElementById("sendWechatModal").classList.remove("open");
+    });
+    document.getElementById("sendWechatDirectBtn").addEventListener("click", async () => {
+      const ok = await deliverWechatAction([...groupPickers.send], document.getElementById("sendWechatText").value, "send");
+      if (ok) document.getElementById("sendWechatModal").classList.remove("open");
+    });
+
+    document.getElementById("botToneSeg").addEventListener("click", e => { const b = e.target.closest("[data-btone]"); if (b) { botToneStyle = b.dataset.btone; renderReplyModalState(); markSandboxConfigDirty(); } });
+    document.getElementById("botFallbackSeg").addEventListener("click", e => { const b = e.target.closest("[data-bfall]"); if (b) { botFallbackPolicy = b.dataset.bfall; renderReplyModalState(); markSandboxConfigDirty(); } });
+    document.getElementById("replyTrigSeg").addEventListener("click", e => { const b = e.target.closest("[data-rtrig]"); if (b) { replyTrigKind = b.dataset.rtrig; renderReplyModalState(); markSandboxConfigDirty(); } });
+    document.getElementById("replyModeSeg").addEventListener("click", e => { const b = e.target.closest("button[data-rmode]"); if (b) { replySendMode = b.dataset.rmode; renderReplyModalState(); markSandboxConfigDirty(); } });
+    ["replyRuleNameInput", "replyInstructionInput", "botBoundariesInput", "replyKeywordsInput", "replyCooldownInput", "replyDailyCapInput"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("input", markSandboxConfigDirty);
+    });
+    ["botUseLedgersChk", "botStrictGroundChk"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", markSandboxConfigDirty);
+    });
+    document.getElementById("replyRuleModal").addEventListener("click", e => { if (e.target.id === "replyRuleModal") e.target.classList.remove("open"); });
+    document.getElementById("saveReplyRuleBtn").addEventListener("click", saveReplyRuleFromModal);
+
+    // KB Upload (Button + Drag-and-Drop Dropzone) & Q&A Inline Editor Bindings
+    async function uploadKbFiles(fileList) {
+      const files = [...(fileList || [])];
+      if (!files.length) return;
+      const btn = document.getElementById("kbUploadDocBtn");
+      btn.disabled = true;
+      btn.textContent = "解析入库中…";
+      try {
+        for (const f of files) {
+          const data_b64 = await new Promise((resolve, reject) => {
+            const rd = new FileReader();
+            rd.onload = () => resolve(String(rd.result || ""));
+            rd.onerror = reject;
+            rd.readAsDataURL(f);
+          });
+          const res = await fetch("/api/kb/doc/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: f.name, data_b64 })
+          });
+          const out = await res.json();
+          if (out.ok && out.doc) {
+            botBoundDocIds.add(out.doc.id);
+            showToast(`已入库「${out.doc.name}」（${out.doc.chunk_count} 个切片）`);
+          } else {
+            showToast(out.error || `「${f.name}」入库失败`, true);
+          }
+        }
+        await fetchState(true);
+        renderBotKnowledgeLists();
+        markSandboxConfigDirty();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "+ 上传资料";
+      }
+    }
+    const kbDropEl = document.getElementById("kbDropzone");
+    kbDropEl.addEventListener("click", e => { if (!e.target.closest("#kbUploadDocBtn")) document.getElementById("kbDocPicker").click(); });
+    kbDropEl.addEventListener("dragover", e => { e.preventDefault(); kbDropEl.classList.add("drag-over"); });
+    kbDropEl.addEventListener("dragleave", () => kbDropEl.classList.remove("drag-over"));
+    kbDropEl.addEventListener("drop", e => { e.preventDefault(); kbDropEl.classList.remove("drag-over"); if (e.dataTransfer?.files?.length) uploadKbFiles(e.dataTransfer.files); });
+    document.getElementById("kbUploadDocBtn").addEventListener("click", () => document.getElementById("kbDocPicker").click());
+    document.getElementById("kbDocPicker").addEventListener("change", e => { uploadKbFiles(e.target.files); e.target.value = ""; });
+    document.getElementById("kbToggleAddQaBtn").addEventListener("click", () => {
+      const ed = document.getElementById("kbQaEditor");
+      document.getElementById("kbEditQaId").value = "";
+      document.getElementById("kbQaQInput").value = "";
+      document.getElementById("kbQaAInput").value = "";
+      document.getElementById("kbQaKwInput").value = "";
+      ed.classList.toggle("open");
+      if (ed.classList.contains("open")) document.getElementById("kbQaQInput").focus();
+    });
+    document.getElementById("kbCancelQaBtn").addEventListener("click", () => document.getElementById("kbQaEditor").classList.remove("open"));
+    document.getElementById("kbSaveQaBtn").addEventListener("click", async () => {
+      const id = document.getElementById("kbEditQaId").value.trim();
+      const q = document.getElementById("kbQaQInput").value.trim();
+      const a = document.getElementById("kbQaAInput").value.trim();
+      const keywords = document.getElementById("kbQaKwInput").value.trim();
+      if (!q || !a) { showToast("请填写标准问题和标准回答", true); return; }
+      const res = await fetch("/api/kb/qa/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, q, a, keywords })
+      });
+      const out = await res.json();
+      if (out.ok && out.qa) {
+        botBoundQaIds.add(out.qa.id);
+        document.getElementById("kbQaEditor").classList.remove("open");
+        showToast("标准问答已保存并绑定");
+        await fetchState(true);
+        renderBotKnowledgeLists();
+        markSandboxConfigDirty();
+      } else {
+        showToast(out.error || "保存失败", true);
+      }
+    });
+
+    // Live Sandbox Bindings
+    document.getElementById("sbChatTypeSeg").addEventListener("click", e => {
+      const b = e.target.closest("[data-sb-ctype]");
+      if (!b) return;
+      botSandboxChatType = b.dataset.sbCtype;
+      document.querySelectorAll("#sbChatTypeSeg [data-sb-ctype]").forEach(x => x.classList.toggle("active", x.dataset.sbCtype === botSandboxChatType));
+      markSandboxConfigDirty();
+    });
+    document.getElementById("sbClearBtn").addEventListener("click", () => { botSandboxTurns = []; botLastSimMsg = ""; document.getElementById("sbRetestBtn")?.classList.remove("show"); renderBotSandbox(); });
+    document.getElementById("sbRetestBtn").addEventListener("click", () => { if (botLastSimMsg) runBotSandboxTest(botLastSimMsg); });
+    document.getElementById("sbSendBtn").addEventListener("click", () => runBotSandboxTest());
+    document.getElementById("sbSimInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); runBotSandboxTest(); } });
 
     /* Composer, Paste & Drop */
     document.getElementById("attachBtn").addEventListener("click", () => document.getElementById("filePicker").click());
@@ -3541,6 +5958,15 @@
       if (copyTurn && appState) {
         const t = (appState.chat_history || [])[Number(copyTurn.dataset.copyTurn)];
         if (t) { await navigator.clipboard.writeText(t.content || ""); showToast("回答已复制"); }
+        return;
+      }
+      const sendTurn = e.target.closest("[data-send-turn]");
+      if (sendTurn && appState) {
+        const idx = Number(sendTurn.dataset.sendTurn);
+        const hist = appState.chat_history || [];
+        const t = hist[idx];
+        const prevUser = (idx > 0 && hist[idx - 1] && hist[idx - 1].role === "user") ? (hist[idx - 1].content || "") : "";
+        if (t) openSendWechatModal(t.content || "", activeGroupId, true, prevUser);
       }
     });
 
@@ -3574,6 +6000,11 @@
 
     fetchState(true);
     setInterval(() => fetchState(false), 2500);
+    setInterval(() => {
+      if (activeView === "replies" && appState && (appState.reply_drafts || []).some(d => d.status === "auto_countdown")) {
+        renderReplies(appState, true);
+      }
+    }, 1000);
   </script>
 </body>
 </html>

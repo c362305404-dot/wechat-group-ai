@@ -10,7 +10,7 @@ echo [2/3] Building frozen Windows client (WeChatGroupAI.exe)...
 python -m PyInstaller --noconfirm --workpath build --distpath dist --windowed --onedir --name "WeChatGroupAI" --icon "app.ico" ^
   --exclude-module numpy --exclude-module PIL --exclude-module setuptools --exclude-module psutil --exclude-module tkinter ^
   --exclude-module matplotlib --exclude-module pandas --exclude-module scipy --exclude-module cryptography --exclude-module Crypto ^
-  --add-data "index.html;." --add-data "manual.html;." --add-data "wechat_reader.ps1;." --add-data "ocr_helper.ps1;." --add-data "window_dock.ps1;." --add-data "notify.ps1;." --add-data "config.example.json;." server.py
+  --add-data "index.html;." --add-data "manual.html;." --add-data "app_icon.png;." --add-data "app.ico;." --add-data "wechat_reader.ps1;." --add-data "wechat_sender.ps1;." --add-data "ocr_helper.ps1;." --add-data "window_dock.ps1;." --add-data "notify.ps1;." --add-data "config.example.json;." server.py
 if errorlevel 1 exit /b 1
 
 echo [3/3] Building Windows Installer via Inno Setup 6...

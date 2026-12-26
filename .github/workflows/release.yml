@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version string without leading v (e.g. 2.3.0)"
+        description: "Version string without leading v (e.g. 2.4.0)"
         required: true
-        default: "2.3.0"
+        default: "2.4.0"
 
 permissions:
   contents: write
@@ -58,7 +58,7 @@ jobs:
           python -m PyInstaller --noconfirm --workpath build --distpath dist --windowed --onedir --name "WeChatGroupAI" --icon "app.ico" ^
             --exclude-module numpy --exclude-module PIL --exclude-module setuptools --exclude-module psutil --exclude-module tkinter ^
             --exclude-module matplotlib --exclude-module pandas --exclude-module scipy --exclude-module cryptography --exclude-module Crypto ^
-            --add-data "index.html;." --add-data "manual.html;." --add-data "wechat_reader.ps1;." --add-data "ocr_helper.ps1;." --add-data "window_dock.ps1;." --add-data "notify.ps1;." --add-data "config.example.json;." server.py
+            --add-data "index.html;." --add-data "manual.html;." --add-data "app_icon.png;." --add-data "app.ico;." --add-data "wechat_reader.ps1;." --add-data "wechat_sender.ps1;." --add-data "ocr_helper.ps1;." --add-data "window_dock.ps1;." --add-data "notify.ps1;." --add-data "config.example.json;." server.py
           if exist "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" (
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.ver.outputs.version }} installer.iss
           ) else (

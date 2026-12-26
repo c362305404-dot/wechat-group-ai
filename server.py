@@ -21,12 +21,14 @@ from pathlib import Path
 import agent_engine
 import app_logger
 import file_parser
+import kb_engine
 import llm_client
+import reply_engine
 import scheduler
 import window_cloak
 
 APP_NAME = "WeChatGroupAI"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 # Bundle directory (supports both source run and PyInstaller frozen exe)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -42,6 +44,8 @@ CONFIG_TEMPLATE = BUNDLE_DIR / "config.example.json"
 READER_SCRIPT = BUNDLE_DIR / "wechat_reader.ps1"
 INDEX_HTML = BUNDLE_DIR / "index.html"
 MANUAL_HTML = BUNDLE_DIR / "manual.html"
+APP_ICON_PNG = BUNDLE_DIR / "app_icon.png"
+APP_ICON_ICO = BUNDLE_DIR / "app.ico"
 
 CONFIG_FILE = DATA_ROOT / "config.json"
 GROUPS_DATA_DIR = DATA_ROOT / "groups"
@@ -295,17 +299,63 @@ class GroupStore:
 
     def _resolve_sender(self, raw_sender: str, avatar_hash: str) -> str:
         s = (raw_sender or "").strip()
+        if s == "我":
+            return "我"
+        # In confirmed 1-on-1 direct chats, the window title is the single authoritative peer name
+        if self._is_direct_chat():
+            peer = self.window_title.strip()
+            if peer and (avatar_hash or s):
+                return peer
         ah = (avatar_hash or "").strip()
         if ah and ah in self.avatar_map and isinstance(self.avatar_map[ah], dict):
             cached = self.avatar_map[ah]
             if cached.get("exact") and cached.get("name"):
                 return str(cached["name"])
-            if not s and cached.get("name"):
+            if cached.get("name"):
+                # Keep one consistent canonical name per avatar instead of oscillating between OCR variants
                 return str(cached["name"])
-        if ah and s and s != "我" and ah not in self.avatar_map:
+        if ah and s and ah not in self.avatar_map:
             self.avatar_map[ah] = {"name": s, "exact": False}
             self._save_avatars()
         return s
+
+    def _is_direct_chat(self) -> bool:
+        return bool(
+            self.window_title.strip()
+            and not (self.member_count or "").strip()
+            and self.mode in ("independent_window", "independent_minimized", "main_window")
+        )
+
+    def _reconcile_direct_chat_senders(self) -> bool:
+        """For 1-on-1 chats, heal any legacy bubble-OCR'd sender names to the authoritative contact title."""
+        if not self._is_direct_chat():
+            return False
+        peer = self.window_title.strip()
+        changed = False
+        av_dirty = False
+        for ah, info in list(self.avatar_map.items()):
+            if ah == "_v" or not isinstance(info, dict):
+                continue
+            if info.get("name") != peer or not info.get("exact"):
+                self.avatar_map[ah] = {"name": peer, "exact": True}
+                av_dirty = True
+        for m in self.messages:
+            if m.get("kind") in ("time", "system"):
+                continue
+            sd = (m.get("sender") or "").strip()
+            ah = (m.get("avatar_hash") or "").strip()
+            if sd == "我":
+                continue
+            if ah or (sd and sd != peer):
+                if sd != peer:
+                    m["sender"] = peer
+                    changed = True
+                if ah and (ah not in self.avatar_map or self.avatar_map[ah].get("name") != peer):
+                    self.avatar_map[ah] = {"name": peer, "exact": True}
+                    av_dirty = True
+        if av_dirty:
+            self._save_avatars()
+        return changed
 
     def _record_exact_avatar(self, avatar_hash: str, exact_name: str) -> bool:
         ah = (avatar_hash or "").strip()
@@ -700,6 +750,8 @@ class GroupStore:
                                 self.messages = (prefix + self.messages)[-5000:]
                                 dirty = True
 
+        if self._reconcile_direct_chat_senders():
+            dirty = True
         if self._propagate_avatar_names():
             dirty = True
         if dirty:
@@ -813,7 +865,7 @@ class GroupStore:
         if changed:
             self._rewrite_messages()
 
-    def ingest(self, snap: dict, ts: str) -> None:
+    def ingest(self, snap: dict, ts: str) -> list[dict]:
         self.last_poll_at = ts
         self.mode = snap.get("mode") or "unknown"
         self.hwnd = int(snap.get("hwnd") or 0)
@@ -825,7 +877,7 @@ class GroupStore:
         if isinstance(raw_msgs, dict):
             raw_msgs = [raw_msgs]
         if not raw_msgs:
-            return
+            return []
 
         current_chat_time = ""
         frame_items = []
@@ -858,14 +910,16 @@ class GroupStore:
 
         preview = snap.get("session_preview")
         exact_upgraded = False
-        if frame_items and preview and preview.get("sender") and preview.get("text"):
+        # Session preview only has "sender: text" in group chats (never in 1-on-1 chats, and never for my own "我" messages)
+        if frame_items and not self._is_direct_chat() and preview and preview.get("sender") and preview.get("text"):
             last_msg = frame_items[-1]
-            p_norm = normalize_spaces(preview["text"])
-            m_norm = normalize_spaces(last_msg["text"])
-            if p_norm and m_norm and (m_norm.startswith(p_norm[:8]) or p_norm.startswith(m_norm[:8])):
-                last_msg["sender"] = preview["sender"]
-                if last_msg.get("avatar_hash"):
-                    exact_upgraded = self._record_exact_avatar(last_msg["avatar_hash"], preview["sender"])
+            if last_msg.get("sender") != "我":
+                p_norm = normalize_spaces(preview["text"])
+                m_norm = normalize_spaces(last_msg["text"])
+                if p_norm and m_norm and (m_norm.startswith(p_norm[:8]) or p_norm.startswith(m_norm[:8])):
+                    last_msg["sender"] = preview["sender"]
+                    if last_msg.get("avatar_hash"):
+                        exact_upgraded = self._record_exact_avatar(last_msg["avatar_hash"], preview["sender"])
 
         new_items, meta_changed = self._align_and_merge(frame_items)
         file_enriched = False
@@ -875,7 +929,8 @@ class GroupStore:
                 if self._enrich_file_message(ni):
                     file_enriched = True
 
-        updated_existing = exact_upgraded or meta_changed or file_enriched
+        reconciled_direct = self._reconcile_direct_chat_senders()
+        updated_existing = exact_upgraded or meta_changed or file_enriched or reconciled_direct
         if self._propagate_avatar_names():
             updated_existing = True
         for fi in frame_items:
@@ -903,6 +958,7 @@ class GroupStore:
                     "ingest zero nicknames detected group_id=%s mode=%s frame=%d with_avatar=%d",
                     self.group_id, self.mode, len(non_sys), f_avatar,
                 )
+        return new_items
 
     @staticmethod
     def _infer_date(msg: dict) -> date:
@@ -1032,7 +1088,9 @@ class AppState:
                         LOG.info("group mode changed group_id=%s %s->%s hwnd=%s", gid, prev_md, md, hwnd)
                     # Skip ingesting mid-scroll frames while silent history backfill is running for this group
                     if gid not in BACKFILL_RUNNING:
-                        self.stores[gid].ingest(snap, ts)
+                        newly_ingested = self.stores[gid].ingest(snap, ts)
+                        if newly_ingested:
+                            REPLIES.on_new_messages(gid, gn, newly_ingested)
                     else:
                         self.stores[gid].mode = md or self.stores[gid].mode
                         self.stores[gid].hwnd = hwnd or self.stores[gid].hwnd
@@ -1055,10 +1113,19 @@ class AppState:
 
 
 STATE = AppState()
+KB = kb_engine.KBManager(DATA_ROOT / "kb")
 CLOAK = window_cloak.WindowCloakManager(
     data_root=DATA_ROOT,
     load_config_fn=load_config,
     stop_event=STOP_EVENT,
+)
+REPLIES = reply_engine.ReplyManager(
+    data_root=DATA_ROOT,
+    load_config_fn=load_config,
+    get_store_fn=STATE.get_store,
+    cloak_mgr=CLOAK,
+    stop_event=STOP_EVENT,
+    kb_mgr=KB,
 )
 SCHEDULER = scheduler.TaskScheduler(
     data_root=DATA_ROOT,
@@ -1067,6 +1134,8 @@ SCHEDULER = scheduler.TaskScheduler(
     get_store_fn=STATE.get_store,
     parse_scope_fn=parse_requested_scope,
     stop_event=STOP_EVENT,
+    enqueue_wechat_fn=REPLIES.enqueue_scheduled_message,
+    humanize_wechat_fn=reply_engine.humanize_for_wechat,
 )
 
 
@@ -1227,6 +1296,12 @@ def run_backfill_group(group_id: str, range_key: str = "today") -> dict:
             raw_msgs = [raw_msgs]
         ts = res.get("ts") or now_iso()
         with STATE_LOCK:
+            if res.get("window_title"):
+                store.window_title = str(res["window_title"])
+            if "member_count" in res:
+                store.member_count = str(res.get("member_count") or "")
+            if res.get("mode"):
+                store.mode = str(res["mode"])
             authoritative = bool(res.get("reached_cutoff") or res.get("reached_top"))
             merged = store.merge_backfill(raw_msgs, ts, range_key=range_key, authoritative=authoritative)
             today_msgs = store.get_today_messages()
@@ -1353,6 +1428,21 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(html)
+            return
+
+        if path in ("/app_icon.png", "/favicon.ico"):
+            target = APP_ICON_PNG if path == "/app_icon.png" else (APP_ICON_ICO if APP_ICON_ICO.exists() else APP_ICON_PNG)
+            if target.exists():
+                data = target.read_bytes()
+                mime = "image/png" if target.suffix.lower() == ".png" else "image/x-icon"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.send_error(HTTPStatus.NOT_FOUND)
             return
 
         if path in ("/manual", "/manual.html"):
@@ -1497,6 +1587,12 @@ class AppHandler(BaseHTTPRequestHandler):
                     "schedule_runs": SCHEDULER.load_runs()[:30],
                     "running_schedule_ids": list(SCHEDULER.running_ids),
                     "task_templates": scheduler.TASK_TEMPLATES,
+                    "reply_rules": REPLIES.load_rules(),
+                    "reply_drafts": REPLIES.load_drafts()[:40],
+                    "reply_auto_paused": REPLIES.auto_paused,
+                    "reply_templates": reply_engine.REPLY_RULE_TEMPLATES,
+                    "bot_avatars": reply_engine.BOT_AVATARS,
+                    "knowledge_bases": KB.load_index(),
                 }
             self._send_json(payload)
             return
@@ -1575,6 +1671,123 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)})
             return
 
+        if path == "/api/wechat/send":
+            gids = reply_engine.normalize_group_ids(body)
+            text = str(body.get("text") or "").strip()
+            mode = str(body.get("mode") or "fill").strip()
+            draft_id = str(body.get("draft_id") or "").strip()
+            cfg = load_config()
+            gmap = {g.get("id"): g for g in (cfg.get("groups") or [])}
+            targets = [(gid, gmap[gid]["name"]) for gid in gids if gid in gmap]
+            if not targets:
+                self._send_json({"ok": False, "error": "请至少选择一个有效的微信群"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            res = REPLIES.execute_send_or_fill_multi(
+                targets=targets,
+                text=text,
+                mode=mode,
+                draft_id=draft_id,
+            )
+            self._send_json(res)
+            return
+
+        if path == "/api/replies/format":
+            gids = reply_engine.normalize_group_ids(body)
+            text = str(body.get("text") or "")
+            tone = str(body.get("tone") or "human").strip()
+            user_intent = str(body.get("user_intent") or "").strip()
+            cfg = load_config()
+            gmap = {g.get("id"): g["name"] for g in (cfg.get("groups") or [])}
+            names = [gmap[g] for g in gids if g in gmap]
+            gname = "、".join(names[:3]) + (f" 等 {len(names)} 个群" if len(names) > 3 else "")
+            res = REPLIES.create_manual_draft(
+                group_id=gids[0] if gids else "",
+                group_name=gname,
+                source_text=text,
+                tone=tone,
+                user_intent=user_intent,
+            )
+            self._send_json(res)
+            return
+
+        if path == "/api/replies/rules/save":
+            if not reply_engine.normalize_group_ids(body):
+                self._send_json({"ok": False, "error": "请至少选择一个监听微信群"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            item = REPLIES.upsert_rule(body)
+            self._send_json({"ok": True, "rule": item})
+            return
+
+        if path == "/api/replies/rules/toggle":
+            r = REPLIES.toggle_rule(str(body.get("id") or "").strip())
+            self._send_json({"ok": bool(r), "rule": r})
+            return
+
+        if path == "/api/replies/rules/delete":
+            REPLIES.delete_rule(str(body.get("id") or "").strip())
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/replies/drafts/action":
+            did = str(body.get("id") or "").strip()
+            act = str(body.get("action") or "dismiss").strip()
+            txt = str(body.get("draft_text") or "")
+            res = REPLIES.update_draft_status(did, act, txt)
+            self._send_json({"ok": bool(res), "draft": res})
+            return
+
+        if path == "/api/replies/drafts/clear_history":
+            REPLIES.clear_history()
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/replies/pause":
+            paused = REPLIES.set_auto_paused(bool(body.get("paused", False)))
+            self._send_json({"ok": True, "auto_paused": paused})
+            return
+
+        if path == "/api/replies/test_bot":
+            bot_cfg = body.get("bot") if isinstance(body.get("bot"), dict) else {}
+            sim_sender = str(body.get("sender") or "").strip()
+            sim_msg = str(body.get("message") or "").strip()
+            gid = str(body.get("group_id") or "").strip()
+            chat_type = str(body.get("chat_type") or "auto").strip()
+            if not sim_msg:
+                self._send_json({"ok": False, "error": "请输入模拟对方发送的消息"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            res = REPLIES.test_bot(bot_cfg, sim_sender, sim_msg, gid, chat_type=chat_type)
+            self._send_json(res)
+            return
+
+        if path == "/api/kb/doc/upload":
+            name = str(body.get("name") or "资料.txt").strip()
+            data_b64 = str(body.get("data_b64") or "").strip()
+            if not data_b64:
+                self._send_json({"ok": False, "error": "文件内容为空"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            if "," in data_b64 and data_b64.startswith("data:"):
+                data_b64 = data_b64.split(",", 1)[1]
+            raw = base64.b64decode(data_b64)
+            res = KB.add_document(name, raw)
+            LOG.info("kb doc upload name_len=%d ok=%s", len(name), res.get("ok"))
+            self._send_json(res)
+            return
+
+        if path == "/api/kb/doc/delete":
+            KB.delete_document(str(body.get("id") or "").strip())
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/kb/qa/save":
+            res = KB.upsert_qa(body)
+            self._send_json(res)
+            return
+
+        if path == "/api/kb/qa/delete":
+            KB.delete_qa(str(body.get("id") or "").strip())
+            self._send_json({"ok": True})
+            return
+
         if path == "/api/wechat/launch":
             self._send_json(launch_wechat())
             return
@@ -1640,8 +1853,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/schedules/save":
-            if not str(body.get("group_id") or "").strip():
-                self._send_json({"ok": False, "error": "请选择目标微信群"}, status=HTTPStatus.BAD_REQUEST)
+            if not reply_engine.normalize_group_ids(body):
+                self._send_json({"ok": False, "error": "请至少选择一个目标微信群"}, status=HTTPStatus.BAD_REQUEST)
                 return
             if not str(body.get("prompt") or "").strip():
                 self._send_json({"ok": False, "error": "请填写整理任务说明"}, status=HTTPStatus.BAD_REQUEST)
@@ -2306,6 +2519,7 @@ def main() -> None:
     t.start()
     CLOAK.start()
     SCHEDULER.start()
+    REPLIES.start()
 
     SERVER_REF = ThreadingHTTPServer(("127.0.0.1", port), AppHandler)
     LOG.info(

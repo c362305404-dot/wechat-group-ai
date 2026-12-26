@@ -46,11 +46,38 @@ TASK_TEMPLATES = [
         "desc": "定期汇总群内多方报价、人数房间或采购分工并导出表格",
         "default_schedule": {"kind": "interval", "hours": 4},
         "default_range": "today",
+        "content_mode": "ai",
+        "wechat_delivery": "none",
         "prompt": (
             "请帮我统计本群最新的报价/接龙/分工信息：\n"
             "1. 先读取本群已有台账并检索最新聊天与附件内容；\n"
             "2. 自动识别前后改口与补充，以最新共识为准整理成规范表格（带合计/汇总行）；\n"
             "3. 更新「统计汇总台账」并调用 export_csv 导出可下载 Excel 表格。"
+        ),
+    },
+    {
+        "id": "daily_fixed_msg",
+        "name": "每日定时发群消息 / 打卡提醒",
+        "desc": "每天定点往微信群自动发送早安提醒、值日通知或开团预告（支持 {date} {weekday} 变量，零 AI 费用）",
+        "default_schedule": {"kind": "daily", "times": ["09:00"]},
+        "default_range": "today",
+        "content_mode": "fixed",
+        "wechat_delivery": "auto_send",
+        "prompt": "各位早安！今天是 {date}（{weekday}），提醒大家查看群内今日通知并按时完成打卡/接龙，祝一天顺利~",
+    },
+    {
+        "id": "daily_summary_broadcast",
+        "name": "每日 AI 参谋总结与智能群发",
+        "desc": "具备 Agent 能力：自主查背景、理清发言人、诊断问题与风险、给出建议和下一步规划（总结/早报/预警/管理通知/推广均可，支持多群）",
+        "default_schedule": {"kind": "daily", "times": ["21:00"]},
+        "default_range": "today",
+        "content_mode": "ai",
+        "wechat_delivery": "draft",
+        "prompt": (
+            "请像资深业务参谋一样分析本群/本聊天的最新动态，并生成一条可直接发送到微信的消息：\n"
+            "1. 如有前序背景，先主动检索近 3 天记录与台账理清来龙去脉，精准区分每位发送人（分清「我」与对方，绝不张冠李戴）；\n"
+            "2. 提炼核心进展、真正存在的问题或潜在风险，给出你的专业判断、建议和清晰的下一步行动规划；\n"
+            "3. 你可以按实际需要自由改写本要求（如每日行业新闻、风险预警、管理通知、推广文案等），最终按最贴合该场景的真人微信风格自然输出。"
         ),
     },
 ]
@@ -122,6 +149,21 @@ def set_autostart(enabled: bool) -> dict:
         return {"ok": False, "error": f"设置开机自启失败：{exc}"}
 
 
+def _extract_group_ids(payload: dict) -> list[str]:
+    raw = payload.get("group_ids")
+    out: list[str] = []
+    if isinstance(raw, list):
+        for g in raw:
+            s = str(g or "").strip()
+            if s and s not in out:
+                out.append(s)
+    if not out:
+        single = str(payload.get("group_id") or "").strip()
+        if single:
+            out.append(single)
+    return out
+
+
 class TaskScheduler:
     def __init__(
         self,
@@ -131,6 +173,8 @@ class TaskScheduler:
         get_store_fn: Callable,
         parse_scope_fn: Callable,
         stop_event: threading.Event,
+        enqueue_wechat_fn: Callable | None = None,
+        humanize_wechat_fn: Callable | None = None,
     ) -> None:
         self.data_root = data_root
         self.exports_dir = exports_dir
@@ -138,6 +182,8 @@ class TaskScheduler:
         self.get_store = get_store_fn
         self.parse_scope = parse_scope_fn
         self.stop_event = stop_event
+        self.enqueue_wechat = enqueue_wechat_fn
+        self.humanize_wechat = humanize_wechat_fn
 
         self.tasks_file = data_root / "schedules.json"
         self.runs_file = data_root / "schedule_runs.json"
@@ -180,13 +226,24 @@ class TaskScheduler:
             now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
 
             existing = next((t for t in tasks if t.get("id") == tid), None)
+            content_mode = str(payload.get("content_mode") or "ai").strip()
+            if content_mode not in ("ai", "fixed"):
+                content_mode = "ai"
+            wechat_delivery = str(payload.get("wechat_delivery") or ("auto_send" if content_mode == "fixed" else "none")).strip()
+            if wechat_delivery not in ("none", "draft", "auto_send"):
+                wechat_delivery = "none"
+
+            gids = _extract_group_ids(payload)
             item = {
                 "id": tid,
                 "name": str(payload.get("name") or "定时收集任务").strip(),
-                "group_id": str(payload.get("group_id") or "").strip(),
+                "group_id": gids[0] if gids else "",
+                "group_ids": gids,
                 "template_id": str(payload.get("template_id") or "custom").strip(),
                 "schedule": payload.get("schedule") or {"kind": "daily", "times": ["21:00"]},
                 "range": str(payload.get("range") or "today").strip(),
+                "content_mode": content_mode,
+                "wechat_delivery": wechat_delivery,
                 "prompt": str(payload.get("prompt") or "").strip(),
                 "enabled": bool(payload.get("enabled", True)),
                 "notify": bool(payload.get("notify", True)),
@@ -238,46 +295,135 @@ class TaskScheduler:
 
         try:
             cfg = self.load_config()
-            llm_cfg = dict(cfg.get("llm") or {})
-            if not (llm_cfg.get("api_key") or "").strip():
-                raise RuntimeError("尚未配置 AI 密钥，定时任务无法分析。")
-
-            gid = task.get("group_id", "")
-            grp = next((g for g in (cfg.get("groups") or []) if g.get("id") == gid), None)
-            store = self.get_store(gid)
-            if not grp or not store:
+            target_gids = _extract_group_ids(task)
+            all_groups = {g.get("id"): g for g in (cfg.get("groups") or [])}
+            targets: list[tuple[dict, object]] = []
+            for gid in target_gids:
+                grp = all_groups.get(gid)
+                st = self.get_store(gid) if grp else None
+                if grp and st:
+                    targets.append((grp, st))
+            if not targets:
                 raise RuntimeError("目标微信群已移除，请重新编辑任务绑定群聊。")
 
-            res = agent_engine.run_agent(
-                llm_cfg=llm_cfg,
-                group_name=grp["name"],
-                store=store,
-                parse_scope_fn=self.parse_scope,
-                exports_dir=self.exports_dir,
-                question=task.get("prompt") or "请整理本群最新信息并输出表格。",
-                default_scope=task.get("range") or "today",
-                max_steps=6,
-                media_dir=self.data_root / "media",
-                ensure_ocr_fn=getattr(store, "ensure_images_ocr", None),
-            )
+            content_mode = str(task.get("content_mode") or "ai").strip()
+            wechat_delivery = str(task.get("wechat_delivery") or "none").strip()
+            if content_mode == "fixed" and wechat_delivery == "none":
+                wechat_delivery = "auto_send"
 
+            llm_cfg = dict(cfg.get("llm") or {})
+            if content_mode != "fixed" and not (llm_cfg.get("api_key") or "").strip():
+                raise RuntimeError("尚未配置 AI 密钥，定时任务无法分析。")
+
+            combined_answers: list[str] = []
+            all_steps: list[dict] = []
+            all_exports: list[dict] = []
+            all_ledgers: list[str] = []
+            enqueued_ids: list[str] = []
+            total_elapsed_ms = 0
+            used_model = "固定文案" if content_mode == "fixed" else llm_cfg.get("model", "")
+            used_provider = "本地直发" if content_mode == "fixed" else ""
+
+            now_dt = datetime.now().astimezone()
+            wd_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][now_dt.weekday()]
+            multi = len(targets) > 1
+
+            for idx, (grp, store) in enumerate(targets):
+                gid = grp["id"]
+                gname = grp["name"]
+
+                if content_mode == "fixed":
+                    msg_text = (
+                        str(task.get("prompt") or "")
+                        .replace("{date}", f"{now_dt.month}月{now_dt.day}日")
+                        .replace("{weekday}", wd_cn)
+                        .replace("{time}", now_dt.strftime("%H:%M"))
+                        .replace("{group}", gname)
+                    ).strip()
+                    if not msg_text:
+                        raise RuntimeError("定时发送文案不能为空。")
+                    res = {
+                        "answer": msg_text,
+                        "steps": [],
+                        "exports": [],
+                        "updated_ledgers": [],
+                        "elapsed_ms": 1,
+                        "model": "固定文案",
+                        "provider_name": "本地直发",
+                    }
+                    wechat_text = msg_text
+                else:
+                    res = agent_engine.run_agent(
+                        llm_cfg=llm_cfg,
+                        group_name=gname,
+                        store=store,
+                        parse_scope_fn=self.parse_scope,
+                        exports_dir=self.exports_dir,
+                        question=task.get("prompt") or "请整理本群最新信息并输出表格。",
+                        default_scope=task.get("range") or "today",
+                        max_steps=6,
+                        media_dir=self.data_root / "media",
+                        ensure_ocr_fn=getattr(store, "ensure_images_ocr", None),
+                    )
+                    used_model = res.get("model") or used_model
+                    used_provider = res.get("provider_name") or used_provider
+                    wechat_text = res["answer"]
+                    if wechat_delivery in ("draft", "auto_send") and self.humanize_wechat:
+                        is_direct_fn = getattr(store, "_is_direct_chat", None)
+                        c_type = "direct" if (callable(is_direct_fn) and is_direct_fn()) else "group"
+                        wechat_text = self.humanize_wechat(
+                            llm_cfg,
+                            gname,
+                            res["answer"],
+                            style="human",
+                            task_hint=task.get("name", ""),
+                            user_intent=task.get("prompt", ""),
+                            chat_type=c_type,
+                        )
+
+                total_elapsed_ms += int(res.get("elapsed_ms") or 0)
+                all_steps.extend(res.get("steps") or [])
+                all_exports.extend(res.get("exports") or [])
+                all_ledgers.extend(res.get("updated_ledgers") or [])
+
+                if wechat_delivery in ("draft", "auto_send") and self.enqueue_wechat:
+                    drf = self.enqueue_wechat(
+                        gid,
+                        gname,
+                        task.get("name", "定时消息"),
+                        wechat_text,
+                        wechat_delivery,
+                        delay_offset_sec=idx * 6.0,
+                    )
+                    if drf:
+                        enqueued_ids.append(drf.get("id", ""))
+
+                display_text = wechat_text if (wechat_delivery in ("draft", "auto_send") and content_mode == "ai" and not res.get("exports") and not res.get("updated_ledgers")) else res["answer"]
+                combined_answers.append(f"### {gname}\n{display_text}" if multi else display_text)
+
+            final_answer = "\n\n".join(combined_answers)
+            group_names = [g["name"] for g, _ in targets]
             run_entry = {
                 "id": run_id,
                 "task_id": tid,
                 "task_name": task.get("name", ""),
-                "group_id": gid,
-                "group_name": grp["name"],
+                "group_id": targets[0][0]["id"],
+                "group_ids": [g["id"] for g, _ in targets],
+                "group_name": "、".join(group_names),
                 "trigger": trigger,
                 "started_at": started_at,
                 "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "status": "ok",
-                "answer": res["answer"],
-                "steps": res["steps"],
-                "exports": res["exports"],
-                "updated_ledgers": res["updated_ledgers"],
-                "elapsed_ms": res["elapsed_ms"],
-                "model": res["model"],
-                "provider_name": res["provider_name"],
+                "answer": final_answer,
+                "steps": all_steps,
+                "exports": all_exports,
+                "updated_ledgers": all_ledgers,
+                "wechat_delivery": wechat_delivery,
+                "draft_id": enqueued_ids[0] if enqueued_ids else "",
+                "draft_ids": enqueued_ids,
+                "elapsed_ms": total_elapsed_ms,
+                "model": used_model,
+                "provider_name": used_provider,
                 "error": "",
             }
             with self.lock:
@@ -293,7 +439,7 @@ class TaskScheduler:
                 self.save_tasks(tasks)
 
             if task.get("notify", True):
-                first_line = next((ln.strip("# *> ") for ln in res["answer"].splitlines() if ln.strip()), "已完成整理")
+                first_line = next((ln.strip("# *> ") for ln in final_answer.splitlines() if ln.strip()), "已完成整理")
                 send_desktop_toast(f"定时任务完成 · {task.get('name', '')}", first_line[:60])
 
         except Exception as exc:

@@ -118,26 +118,26 @@ def _clip(text: str, limit: int = MAX_EXTRACTED_CHARS) -> str:
     return t[:limit].rstrip() + f"\n…（内容较长，已截取前 {limit} 字）"
 
 
-def _parse_txt(path: Path) -> str:
+def _parse_txt(path: Path, max_chars: int = MAX_EXTRACTED_CHARS) -> str:
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "utf-8", "gb18030", "utf-16"):
         try:
-            return _clip(raw.decode(enc))
+            return _clip(raw.decode(enc), max_chars)
         except UnicodeDecodeError:
             continue
-    return _clip(raw.decode("utf-8", errors="replace"))
+    return _clip(raw.decode("utf-8", errors="replace"), max_chars)
 
 
-def _parse_csv(path: Path) -> str:
-    text = _parse_txt(path)
-    rows = list(csv.reader(io.StringIO(text)))[:120]
+def _parse_csv(path: Path, max_chars: int = MAX_EXTRACTED_CHARS, max_rows: int = 120) -> str:
+    text = _parse_txt(path, max_chars=max(max_chars, 200000))
+    rows = list(csv.reader(io.StringIO(text)))[:max_rows]
     if not rows:
         return ""
     lines = [" | ".join(c.strip() for c in r) for r in rows if any(c.strip() for c in r)]
-    return _clip("\n".join(lines))
+    return _clip("\n".join(lines), max_chars)
 
 
-def _parse_docx(path: Path) -> str:
+def _parse_docx(path: Path, max_chars: int = MAX_EXTRACTED_CHARS) -> str:
     parts = []
     with zipfile.ZipFile(path) as zf:
         if "word/document.xml" not in zf.namelist():
@@ -149,10 +149,10 @@ def _parse_docx(path: Path) -> str:
             line = "".join(texts).strip()
             if line:
                 parts.append(line)
-    return _clip("\n".join(parts))
+    return _clip("\n".join(parts), max_chars)
 
 
-def _parse_xlsx(path: Path) -> str:
+def _parse_xlsx(path: Path, max_chars: int = MAX_EXTRACTED_CHARS, max_sheets: int = 5, max_rows: int = 120) -> str:
     out_sections = []
     with zipfile.ZipFile(path) as zf:
         names = set(zf.namelist())
@@ -165,7 +165,7 @@ def _parse_xlsx(path: Path) -> str:
                     shared.append(txt)
 
         sheet_files = sorted(n for n in names if re.match(r"^xl/worksheets/sheet\d+\.xml$", n))
-        for idx, sf in enumerate(sheet_files[:5]):
+        for idx, sf in enumerate(sheet_files[:max_sheets]):
             s_root = ET.fromstring(zf.read(sf))
             rows = []
             for row_el in s_root.iter():
@@ -189,7 +189,7 @@ def _parse_xlsx(path: Path) -> str:
                     row_vals.append(val.strip().replace("\n", " "))
                 if any(row_vals):
                     rows.append(row_vals)
-                if len(rows) >= 120:
+                if len(rows) >= max_rows:
                     break
             if rows:
                 md_lines = [f"[工作表 {idx + 1}]"]
@@ -201,35 +201,35 @@ def _parse_xlsx(path: Path) -> str:
                     padded = [r[i] if i < len(r) else "" for i in range(max_cols)]
                     md_lines.append("| " + " | ".join(padded) + " |")
                 out_sections.append("\n".join(md_lines))
-    return _clip("\n\n".join(out_sections))
+    return _clip("\n\n".join(out_sections), max_chars)
 
 
-def _parse_pptx(path: Path) -> str:
+def _parse_pptx(path: Path, max_chars: int = MAX_EXTRACTED_CHARS, max_slides: int = 40) -> str:
     slides_out = []
     with zipfile.ZipFile(path) as zf:
         slide_files = sorted(
             n for n in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", n)
         )
-        for idx, sf in enumerate(slide_files[:40]):
+        for idx, sf in enumerate(slide_files[:max_slides]):
             root = ET.fromstring(zf.read(sf))
             texts = [el.text.strip() for el in root.iter() if (el.tag.endswith("}t") or el.tag == "t") and el.text and el.text.strip()]
             if texts:
                 slides_out.append(f"[第{idx + 1}页] " + " ".join(texts))
-    return _clip("\n".join(slides_out))
+    return _clip("\n".join(slides_out), max_chars)
 
 
-def _parse_pdf(path: Path) -> str:
+def _parse_pdf(path: Path, max_chars: int = MAX_EXTRACTED_CHARS, max_pages: int = 30) -> str:
     if PdfReader is None:
         return "（缺少 PDF 解析模块，未能读取文本）"
     reader = PdfReader(str(path))
     pages = []
-    for idx, page in enumerate(reader.pages[:30]):
+    for idx, page in enumerate(reader.pages[:max_pages]):
         txt = (page.extract_text() or "").strip()
         if txt:
             pages.append(f"[第{idx + 1}页]\n{txt}")
     if not pages:
         return "（该 PDF 为扫描件/纯图片格式，未含可直接提取的文字）"
-    return _clip("\n\n".join(pages))
+    return _clip("\n\n".join(pages), max_chars)
 
 
 def ocr_image(image_path: Path) -> str:
@@ -265,21 +265,22 @@ def ocr_image(image_path: Path) -> str:
         return ""
 
 
-def parse_file(path: Path) -> dict:
+def parse_file(path: Path, for_kb: bool = False) -> dict:
     ext = path.suffix.lower()
+    max_chars = 150000 if for_kb else MAX_EXTRACTED_CHARS
     try:
         if ext in (".txt", ".md", ".json", ".log"):
-            text = _parse_txt(path)
+            text = _parse_txt(path, max_chars=max_chars)
         elif ext == ".csv":
-            text = _parse_csv(path)
+            text = _parse_csv(path, max_chars=max_chars, max_rows=1500 if for_kb else 120)
         elif ext == ".docx":
-            text = _parse_docx(path)
+            text = _parse_docx(path, max_chars=max_chars)
         elif ext == ".xlsx":
-            text = _parse_xlsx(path)
+            text = _parse_xlsx(path, max_chars=max_chars, max_sheets=15 if for_kb else 5, max_rows=1500 if for_kb else 120)
         elif ext == ".pptx":
-            text = _parse_pptx(path)
+            text = _parse_pptx(path, max_chars=max_chars, max_slides=100 if for_kb else 40)
         elif ext == ".pdf":
-            text = _parse_pdf(path)
+            text = _parse_pdf(path, max_chars=max_chars, max_pages=150 if for_kb else 30)
         elif ext in (".png", ".jpg", ".jpeg", ".bmp", ".webp"):
             text = ocr_image(path)
         else:

@@ -1,7 +1,7 @@
 ﻿; 微信群 AI 助手 - Windows 标准安装包脚本 (Inno Setup 6)
 #define MyAppName "微信群 AI 助手"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.3.0"
+  #define MyAppVersion "2.4.0"
 #endif
 #define MyAppPublisher "WeChat Group AI"
 #define MyAppExeName "WeChatGroupAI.exe"

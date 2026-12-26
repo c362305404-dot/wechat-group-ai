@@ -4,6 +4,33 @@ All notable changes to **WeChat Group AI (微信群 AI 助手)** are documented 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-26
+
+### Added
+- **Smart Agent Bots Studio (`🤖 智能机器人` — WeCom/Coze-Grade Local Bot Builder)**:
+  - Upgraded flat keyword rules into full **AI Agent Bots** with customizable avatar, name, bio, role persona (system prompt), hard refusal boundaries, tone style, and 4 ready-to-use role templates (`🩺 医疗/产品答疑`, `💼 销售报价跟单`, `💬 个人微信分身`, `🛡️ 活动/团购/售后协助`).
+  - Clean 3-Tab Studio (`① 人设与群聊` · `② 知识库` · `③ 触发与发送`) with zero-clutter `?` micro-tooltips, live 1-line option explanations, clickable readiness checklist pills, and custom manual numeric inputs for per-chat cooldown (`0–86400s`) and daily auto-send cap (`1–999/day`).
+- **Zero-Dependency Local Shared Knowledge Base (`kb_engine.py`)**:
+  - Pure-stdlib 3-source retrieval engine (<15ms, +0 KB binary bloat): drag-and-drop **local documents** (`PDF / DOCX / XLSX / PPTX / TXT / MD / CSV` with full-doc parsing, page tags & Excel header preservation) + deterministic **Standard Q&A pairs** + live **Group Ledgers** linkage.
+  - Upload directly inside the Bot Builder and reuse shared documents/Q&As across multiple bots and chats with one click; updating a shared source syncs across all bound chats immediately.
+- **3-Tier Trigger Intelligence + No-Grounding Safety Wall**:
+  - Supports **Smart Semantic Gate** (0-token local noise filter dropping `"收到/好的/哈哈/+1"` before calling LLM, saving ~80% tokens), **Keywords / @Trigger** (unified trigger & call-name field), and **Full AI Semantic** mode.
+  - Single-call structured decision outputs reply intent, confidence, reason, cited KB sources, and WeChat-ready prose; defaults to **silent fallback when ungrounded** (never hallucinates specs, certs, or prices) with optional **force human confirmation** mode.
+- **Built-In Live Sandbox Simulator (`POST /api/replies/test_bot`)**:
+  - Test any unsaved or saved bot right inside the configuration modal without touching real WeChat windows, displaying trigger decision badges, cited knowledge chips, config-dirty retest prompt, and 1-click **Auto / 1-on-1 Direct Chat / Group Chat** perspective switching.
+- **Guarded WeChat Delivery & Daily Multi-Group Scheduled Messaging (`wechat_sender.ps1`, `reply_engine.py`, `scheduler.py`)**:
+  - Safe zero-hook UIA + Clipboard sender supporting **Fill Input Box (recommended)** and **Verified Send** (double-verifies WeChat window title & foreground focus before pasting/sending), plus 10-second cancelable auto-send countdown, global master pause switch, and self-reply immunity.
+  - Full **multi-group selection** across Smart Bots, Scheduled Tasks (staggered `+6s` countdowns + `{date}/{weekday}/{time}/{group}` zero-LLM fixed broadcasts), and Send-to-WeChat modal.
+- **Open-Ended Human WeChat Tone & Agent Advisor Upgrade**:
+  - Upgraded `agent_engine.py`, `llm_client.py`, and `reply_engine.py` into a proactive Agent Advisor (autonomously checks cross-day background, diagnoses key issues/risks, and proposes concrete next steps) with open-ended, intent-aware human WeChat phrasing (suits promos, daily news digests, risk alerts, management notices, and 1-on-1 follow-ups without rigid templates or AI clichés).
+- **1-on-1 Private Chat & Group Chat Adaptive Perspective + Exact Sender Attribution**:
+  - Automatically detects 1-on-1 direct chats (`member_count == ""`) in `wechat_reader.ps1` and `server.py`: uses exact title-bar contact names with zero bubble-OCR garbling, auto-heals legacy caches, adds `DetectSideOnly` for tall scrolled bubbles, and switches AI/Bot voice automatically to natural 1-on-1 dialogue (never speaking like a "group manager" in DMs).
+- **Brand-New Floating Desktop App Icon (`app_icon.png` / `app.ico`)**: High-craft negative-space geometric chat bubble + 4-point AI star mark with clean alpha transparency across light and dark Windows themes.
+
+### Fixed
+- **Eliminated Raw Agent JSON Leaks**: Added `strict=False` + malformed/truncated JSON recovery (`unwrap_json_answer`) in `agent_engine.py` and last-mile sanitization in `reply_engine.py`, preventing raw `{"thought":...,"action":"final","answer":...}` strings from ever reaching chat answers or WeChat drafts.
+- **UI/UX Polish Across Desktop & Narrow Viewports**: Promoted global navigation (`智能机器人 / 定时任务 / 数据台账`) to left sidebar, fixed `<1280px` slide-over raw chat drawer overflow, fixed Ledger dual-price numeric sorting (`~~380元~~ 299元`), unified status pills, added `×` close buttons to all modals, and prevented `session_preview` colons from overwriting `"我"` or 1-on-1 senders.
+
 ## [2.3.0] - 2026-12-25
 
 ### Added

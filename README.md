@@ -14,20 +14,20 @@
     <img src="https://img.shields.io/github/actions/workflow/status/c362305404-dot/wechat-group-ai/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows" alt="Windows 10/11" />
-  <img src="https://img.shields.io/badge/WeChat-4.0%2B%20UIA%20只读-07C160?style=flat-square" alt="WeChat 4.x Read-Only" />
-  <img src="https://img.shields.io/badge/Ban%20Risk-0%25%20零封号-16a34a?style=flat-square" alt="Zero Ban Risk" />
+  <img src="https://img.shields.io/badge/WeChat-4.0%2B%20UIA%20零外挂-07C160?style=flat-square" alt="WeChat 4.x Zero-Hook" />
+  <img src="https://img.shields.io/badge/Local%20KB-PDF%2FOffice%2FQ%26A-6366f1?style=flat-square" alt="Local Knowledge Base" />
   <a href="./LICENSE">
-    <img src="https://img.shields.io/github/license/c362305404-dot/wechat-group-ai?color=6366f1&style=flat-square" alt="MIT License" />
+    <img src="https://img.shields.io/github/license/c362305404-dot/wechat-group-ai?color=0ea5e9&style=flat-square" alt="MIT License" />
   </a>
 </p>
 
 <h3>
   不再爬 999+ 群楼，告别外挂封号焦虑。<br/>
-  把你的 Windows 微信群变成「后台静默监听 · 深度思考 · 定时制表」的私有 AI 台账引擎。
+  把 Windows 个人微信变成你的「智能机器人 + 本地知识库 + 深度思考参谋 + 定时群发与台账」私有 AI 工作台。
 </h3>
 
 <p>
-  <a href="https://github.com/c362305404-dot/wechat-group-ai/releases/latest"><b>📥 直接下载 Windows 安装包（无需 Python）</b></a>
+  <a href="https://github.com/c362305404-dot/wechat-group-ai/releases/latest"><b>📥 直接下载 Windows 安装包（v2.4.0 · 约 15 MB · 无需 Python）</b></a>
   &nbsp;·&nbsp;
   <a href="./小白3分钟操作手册.md"><b>📖 3 分钟上手手册</b></a>
   &nbsp;·&nbsp;
@@ -39,172 +39,183 @@
 ---
 
 <div align="center">
-  <img src="./docs/images/demo.gif" alt="微信群 AI 助手 v2.0 22 秒核心功能演示" width="100%" />
-  <p><sub>▲ 22 秒速览：后台藏身监听 · 5 步深度思考 Agent · 二手闲置台账 · 零 Cron 定时任务 · 6 大模型极简配置（<a href="https://github.com/c362305404-dot/wechat-group-ai/releases/download/v2.0.0/WeChatGroupAI-Demo-v2.0.0.mp4">下载 1080p 高清原片</a>）</sub></p>
+  <img src="./docs/images/smart-bot-studio.png" alt="v2.4.0 智能机器人工作台：人设、共享知识库、3档触发与右侧实时沙盒试聊" width="98%" />
+  <p><sub>▲ <b>v2.4.0 全新「🤖 智能机器人」工作台</b>：3-Tab 极简配置（人设/群聊 · 共享知识库 · 触发与防刷屏）+ 右侧实时沙盒试聊（支持自动/私聊/群聊视角切换与知识溯源）</sub></p>
 </div>
 
 ## 为什么做这个项目？
 
-每天几十个微信群（小区闲置群、家长通知群、工作项目群、采购询价群），核心信息全埋在几百条水话、图片和 PDF 文件里。但现有方案几乎都有硬伤：
+每天几十个微信群与 1 对 1 客户私聊（产品咨询、销售报价、小区闲置、家长通知、项目协作），关键信息埋在几百条水话、图片和 PDF 文件里，还要反复回答同样的售后/价格问题。但现有方案几乎都有硬伤：
 
-| 对比维度 | 传统微信机器人 / Hook 外挂 | 手动复制聊天扔给 ChatGPT | **微信群 AI 助手 (WeChat Group AI)** |
+| 对比维度 | 传统 Hook / 协议外挂机器人 | 手动复制聊天扔给 ChatGPT | **微信群 AI 助手 (WeChat Group AI v2.4)** |
 | :--- | :--- | :--- | :--- |
-| **封号风险** | 高（内存注入 / 逆向协议 / 模拟点击） | 无 | **零封号**（纯系统级 UIA 只读，绝不代发消息） |
-| **持续后台监听** | 依赖协议在线，易掉线封号 | 无法自动同步，全靠手动搬运 | **独立小窗自动置底藏身**，不挡屏、不抢焦点 |
-| **文件与图片理解** | 往往需要破解 `.dat` 或失效 | 逐个手动上传，极繁琐 | **自动读取 PDF / Office / TXT** + **Windows 离线中文 OCR** |
-| **长期跟踪与制表** | 一次性回复，无结构化沉淀 | 每次从零粘贴，无法去重 | **内置深度思考 Agent + 定时任务 + 持久化台账（自动导出 Excel）** |
-| **使用门槛 & 隐私** | 配置复杂，常需中转服务器 | 复制粘贴费时 | **标准安装包双击即用**，100% 本地存储，BYOK 直连模型官网 |
+| **封号风险** | 高（DLL 注入 / 内存 Hook / 逆向协议） | 无 | **零外挂**（纯 Windows 官方 UIA，不注入、不破解数据库） |
+| **后台持续监听** | 协议频繁掉线、极易风控 | 无法自动同步 | **独立小窗彻底隐形托管**（桌面/任务栏不可见，一键呼出聊天） |
+| **智能自动回复 & 知识库** | 死板关键词，极易胡言乱语误发 | 无法监听回复 | **企微级智能机器人**：人设 + 本地 PDF/Office/Q&A 知识库 + 沙盒试聊 + **人工确认优先 / 查无依据默认静默** |
+| **多群定时发消息 & 总结** | 依赖第三方付费云平台 | 全靠手动复制群发 | **多群定时群发 / AI 参谋总结**：自动润色真人微信口吻、多群错峰安全发 |
+| **文件图片 & 发言人识别** | 往往需破解 `.dat` 或失效 | 逐个手动上传 | **自动读 PDF/Office + 多模态原图直传 / 离线 OCR + 单聊/群聊精准发送人** |
+| **上手门槛 & 数据隐私** | 部署复杂，数据经中转服务器 | 重复体力劳动 | **15 MB 单安装包双击即用**，100% 本地存储，BYOK 直连模型官网 |
 
 ---
 
-## 核心功能亮点
+## v2.4.0 核心功能全景
 
-### 1. 彻底隐形托管 · 零干扰、随时呼出、零封号
-- **纯只读架构**：基于 Windows 官方 UI Automation (UIA) 读取微信 4.x 界面文本，**不注入进程、不修改微信程序、不破解加密数据库、绝不往群里自动发消息**。
-- **真正隐形托管 + 一键呼出（v2.1 新增）**：在微信双击群聊弹出独立小窗后，助手自动将其**移出桌面与任务栏 / `Alt+Tab`**（通过纯 Win32 + COM `ITaskbarList` 标准窗口 API，即使 `Win+D` 回到桌面也完全不可见），同时保持后台 24 小时持续同步文字与图片 OCR。
-- **用完自动收回 + 防丢安全网**：想回复群消息时，在助手侧边栏或顶栏一键点击 **「呼出小窗」** 秒级调回原位置置顶聊天，切回其他办公软件后自动重新隐形（发图/选表情弹窗不会误收）；**退出助手或异常重启时自动全部还原显示**。
-- **后台静默补录历史（v2.2 新增）**：新加群首次连上独立小窗时自动后台静默上翻补齐今日历史记录，无需手动滚屏；随时可点顶栏 **「补录历史 ▾」** 一键补录今天 / 近 3 天 / 近 7 天并按时间正序精准去重。
+### 1. 🤖 智能机器人工作台 + 零依赖共享知识库（v2.4 重磅新增）
+把个人微信武装成媲美企微 / Coze 的私有智能客服与个人分身，**群聊与 1 对 1 私聊全通用**：
 
-### 2. 多步深度思考 Agent · 像助理一样主动核对
-- 输入框自由切换 **「⚡ 快速模式」**（秒级爬楼总结）与 **「✦ 深度思考 Agent」**（多步自主推理）。
-- Agent 内置 5 个本地工具：`query_messages`（跨天关键词检索）、`read_media_detail`（深读文件正文与图片 OCR）、`read_ledger`（读取历史台账对比）、`upsert_ledger`（去重更新持久化台账）、`export_csv`（自动生成带 UTF-8 BOM 的 Excel 表格）。
-- 全程可视化展示每一步思考轨迹，结果自带结构化表格、状态标签与一键复制/导出按钮。
+- **企微级 3-Tab 配置工作台**：清晰拆分 **「① 人设与群聊」·「② 知识库」·「③ 触发与发送」**，内置 4 套开箱角色模板（`🩺 医疗/产品专业答疑`、`💼 销售报价跟单`、`💬 个人微信分身`、`🛡️ 活动/团购/售后协助`），支持**角色设定、禁答红线、语气风格、多选适用会话**。
+- **三源合一本地共享知识库（纯标准库，安装包零膨胀）**：
+  - **本地文档**：直接拖拽上传 **PDF / Word / Excel / PPT / TXT / MD / CSV**，自动保留 PDF 页码与 Excel 表头切片，内置中英文混合 BM25 检索（<15ms，不依赖向量库或付费 Embedding）。
+  - **标准问答对（Q&A）**：高频口径（报价、质保、地址、售后）优先精确命中，零走样。
+  - **实时关联群台账**：一键挂接群「数据台账」，自动按最新库存/报价/接龙回答。
+  - **跨机器人共享复用**：建机器人时直传资料，其他机器人一键勾选共用；改一次手册，所有绑定群同步生效。
+- **3 档智能触发 + 防胡编安全护栏**：
+  - 支持 **智能语义门控（推荐，本地 0 Token 过滤“收到/好的/哈哈/+1”等水话，省约 80% 费用）**、**关键词 / @触发**、**全量 AI 语义** 三档切换。
+  - **查无依据默认静默不回复**（绝不编造参数、注册证号或底价，也可切为「转人工待确认」）。
+  - **人类在环安全阀**：默认 **「人工确认后发送」**（展示知识溯源徽章与判定理由，一键填入微信输入框或确认发送）；开启 **「10 秒倒计时自动发」** 时支持**自定义手填单群冷却秒数（0–86400s）与每日上限（1–999 次/天）**，并配备全局一键暂停开关、永不自发自回机制与**发送前逐窗标题双重校验**。
+- **右侧实时沙盒试聊 + 私聊/群聊视角自适应**：
+  - 编辑人设与知识库的同时，在右侧模拟对方发消息，实时看到 **「本地过滤 / 知识命中 / 查无静默」** 判定结果与引用来源，不碰真微信即可调到满意上线。
+  - **自动区分 1 对 1 私聊与多人微信群**：私聊窗口自动切为真人直接对话视角（用「你/您/我/咱们」，绝不端着“群管家”架子喊“各位/大家”）。
 
 <div align="center">
-  <img src="./docs/images/hero-agent.png" alt="深度思考 Agent 自动检索群聊、识别图片 OCR 并生成台账与 Excel" width="96%" />
+  <img src="./docs/images/smart-bots-overview.png" alt="智能机器人管理页与带知识溯源的待确认草稿箱" width="96%" />
+  <p><sub>▲ <b>智能机器人与草稿箱</b>：顶部草稿展示触发判定与知识溯源徽章，一键「填入微信框」或「确认发送」；支持多机器人并行运行</sub></p>
 </div>
 
-### 3. 定时收集任务 + 持久化台账（杀手级场景）
-内置 **3 套高频开箱模板**，支持按「每天定点 / 每周几 / 每隔 N 小时」静默运行，完成后自动更新台账并弹出 Windows 原生桌面通知：
+### 2. ✦ 深度思考 Agent 参谋 + 开放式真人微信润色（v2.4 升级）
+- 输入框自由切换 **「⚡ 快速模式」** 与 **「✦ 深度思考 Agent」**（内置 5 个本地工具：`query_messages`、`read_media_detail`、`read_ledger`、`upsert_ledger`、`export_csv`）。
+- **不止是复读机，而是懂背景的业务参谋**：自动跨天检索前因后果、严守每位发送人边界、主动指出核心问题与潜在风险，并给出具体建议与下一步行动规划。
+- **开放式「真人微信口吻」发送**：无论你是写**产品推广/软广、每日行业早报、风险预警、管理通知、还是日常总结**，点「发到微信群」即可按真实意图自动润色为像真人手打的纯文本（彻底杜绝原始 JSON 泄漏与僵硬 `｜` 报表腔），支持**一次多选多个群**逐群安全发送或填入。
 
-- **二手闲置收集台账**：每天定时扫小区/园区闲置群，结合实拍图 OCR 核对成色，自动去重合并并追踪 **「在售 / 降价 / 已出」** 状态变化。
-- **家长群每日通知与作业清单**：过滤满屏“收到”与寒暄，提取作业要求、截止时间、PDF/Word 附件重点，生成每日待办表。
-- **报价 / 接龙 / 采购统计表**：自动识别多人改口与补充报价，按最新共识输出带合计行的对比表。
+<div align="center">
+  <img src="./docs/images/hero-agent.png" alt="深度思考 Agent 自动检索群聊、识别图片并生成台账与 Excel" width="96%" />
+</div>
+
+### 3. ⏱ 多群定时发消息 + 定时收集与持久化台账
+支持按「每天定点 / 每周几 / 每隔 N 小时」静默运行，全面支持**多选微信群**与开机后台驻留：
+- **每日定时发群消息（零 AI 费用）**：支持 `{date}`、`{weekday}`、`{time}`、`{group}` 自动变量替换，早安提醒、打卡接龙、值日通知多群错峰准时发。
+- **每日 AI 参谋总结自动播报**：每晚定点梳理当天重点、问题与建议，润色成自然微信口吻生成草稿或倒计时群发。
+- **二手闲置 / 家长群作业 / 报价接龙台账**：自动去重更新持久化台账表（支持「在售 / 降价 / 已出」状态筛选、金额排序、全文检索与一键导出 Excel `.csv`）。
 
 <table>
   <tr>
     <td width="50%">
       <img src="./docs/images/ledger-secondhand.png" alt="持久化台账与状态筛选" width="100%" />
-      <p align="center"><sub><b>持久化台账中心</b>：按在售/降价/已出快速筛选，支持全文搜索与一键导出 Excel (.csv)</sub></p>
+      <p align="center"><sub><b>持久化台账中心</b>：状态筛选、数值排序、全文检索与一键导出 Excel</sub></p>
     </td>
     <td width="50%">
-      <img src="./docs/images/schedules.png" alt="定时收集任务与执行简报" width="100%" />
-      <p align="center"><sub><b>可视化定时任务</b>：零 Cron 语法，支持开机静默运行与 Windows 桌面通知</sub></p>
+      <img src="./docs/images/schedules.png" alt="定时收集与每日定时发消息" width="100%" />
+      <p align="center"><sub><b>可视化定时任务</b>：零 Cron 语法，支持多群固定文案直发与 AI 定时播报</sub></p>
     </td>
   </tr>
 </table>
 
-### 4. 群文件、高清图片与发言人昵称全自动解析（v2.3 全面升级）
-- **群成员昵称高准度识别**：针对微信 4.x 界面树不暴露群昵称的难题，基于 DWM 真实窗口坐标 + 正向头像沟槽定位 + 单头像高对比夹心卡 OCR + 位置一对一元数据回填，多人团购接龙发相同文案也能精准落到具体发言人；极少数纯符号/纯表情昵称自动按唯一头像指纹区分成员。
-- **高清精准抠图 + 多模态原图直传**：开启 DPI 原生高分并自动剥离灰底背景、头像与昵称白边，仅截取清晰 1:1 群原图；**自动识别当前模型是否支持多模态**（支持时跳过 OCR 直接把群原图发给大模型看图理解，文字模型自动无缝降级离线 OCR）。
-- **群文件自动读 & 自由贴图追问**：自动提取微信本地已下载的 **PDF / Word / Excel / PPT / TXT / CSV** 正文；输入框支持 **`Ctrl+V` 贴图** 或点 **`+`** 上传外部文档交叉分析。
-- **原生单实例防多开 & 脱敏运行日志（v2.3 新增）**：内核互斥锁 + 原生单窗口唤醒 + 浏览器多标签拦截，重复双击快捷方式自动拉起已有窗口不重开；内置本地轮转日志（设置页一键「打开日志」），不记录 API 密钥与私密原文，排障一目了然。
+### 4. 彻底隐形托管 · 精准发送人 · 多模态原图直传
+- **真正隐形托管 + 一键呼出**：在微信双击群聊或私聊弹出独立小窗后，助手通过标准 Win32 + COM `ITaskbarList` 将其移出桌面与任务栏/`Alt+Tab`，24h 无感后台同步；需手动聊天时一键「呼出小窗」，切回其他软件自动再隐形，退出助手自动还原。
+- **后台静默补录历史**：新加群首次连接自动静默补齐今日历史记录，随时可一键补录今天 / 近 3 天 / 近 7 天。
+- **单聊/群聊发送人精准归属（v2.4 全面加固）**：1 对 1 私聊直接取窗口标题真实联系人名（零乱码）；多人微信群基于 DWM 真实坐标 + 正向头像沟槽 + 夹心卡 OCR + 同一头像名锁定，多人发相同接龙文案也能准确落到具体发言人。
+- **高清抠图 & 多模态直传**：自动识别模型是否支持视觉（支持则直传清晰 1:1 群原图，文字模型自动降级 Windows 离线 OCR）；支持自动解析微信已下载的 **PDF / Word / Excel / PPT / TXT / CSV**，输入框支持 `Ctrl+V` 贴图追问。
+- **单实例防多开 + 脱敏日志**：内核互斥锁防多开 + 轮转运行日志（不记密钥与私密原文）。
 
-### 5. 极简统一设置 · 主流大模型开箱即用
-- 内置 **DeepSeek、智谱清言（免费额度）、通义千问、Kimi、豆包（火山方舟）** 与 **自定义接口（OpenAI 兼容 / Google Gemini 原生）**。
-- 密钥按平台独立记忆草稿、一键测试连通性、提供清晰中文故障指引，彻底告别晦涩报错。
+### 5. 极简统一设置 · 主流国产与自定义大模型即插即用
+内置 **DeepSeek、智谱清言（免费额度）、通义千问、Kimi、豆包（火山方舟）** 与 **自定义接口（OpenAI 兼容 / Google Gemini 原生）**，按平台独立记忆草稿、一键测试连通性并自动探测多模态识图能力。
 
 <div align="center">
   <img src="./docs/images/settings-api.png" alt="统一大模型设置与通用后台开关" width="82%" />
-  <p><sub>▲ 极简双栏设置中心：6 大模型单选卡片 + 后台自动置底 / 离线 OCR / 开机静默自启开关</sub></p>
 </div>
 
 ---
 
 ## 快速上手
 
-### 方式一：普通用户直接安装（推荐，零门槛）
+### 方式一：直接安装（推荐，小白 3 分钟零门槛）
 
-> **环境要求**：Windows 10 / 11 + 桌面版微信 **4.0 及以上**（`设置 → 关于微信` 查看版本号，旧版 3.9 可在[微信官网](https://pc.weixin.qq.com/)直接无损升级）。
+> **环境要求**：Windows 10 / 11 + 桌面版微信 **4.0 及以上**（`设置 → 关于微信` 查看版本号，旧版 3.9 可在[微信官网](https://pc.weixin.qq.com/)无损升级）。
 
-1. 前往 [**Releases 最新版本**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) 下载 `WeChatGroupAI-Setup-v2.3.0.exe`（约 14 MB，无需安装 Python，无需管理员权限）。
-2. 双击安装包完成安装，启动桌面 **「微信群 AI 助手」**。
-3. 跟着新手引导完成 2 步：
-   - 勾选你想关注的微信群（推荐在微信左侧**双击群聊弹出独立小窗**并开启「后台藏身」）；
-   - 填入你的 AI 密钥（如智谱免费额度或 DeepSeek API Key），30 秒内即可开始提问、建台账、设定时任务。
+1. 前往 [**Releases 最新版本**](https://github.com/c362305404-dot/wechat-group-ai/releases/latest) 下载 `WeChatGroupAI-Setup-v2.4.0.exe`（约 15 MB，无需 Python，无需管理员权限）。
+2. 双击安装完成后，启动桌面 **「微信群 AI 助手」**。
+3. 2 步完成初始化：勾选微信群或 1 对 1 聊天窗口（推荐双击弹独立小窗开启隐形托管）→ 填入你自己的 AI 密钥（智谱免费额度或 DeepSeek 等），即可开始提问、建台账、配置智能机器人与定时群发。
 
-完整图文指引请查看 👉 [**小白 3 分钟操作手册**](./小白3分钟操作手册.md)
+完整图文指引 👉 [**小白 3 分钟操作手册**](./小白3分钟操作手册.md)
 
-### 方式二：开发者源码运行 / 自行打包
+### 方式二：源码运行 / 自行编译打包
 
 ```bash
-# 1. 克隆仓库
 git clone https://github.com/c362305404-dot/wechat-group-ai.git
 cd wechat-group-ai
-
-# 2. 安装可选依赖（核心全基于 Python 标准库，pypdf 用于本地解析 PDF 附件）
 pip install -r requirements.txt
-
-# 3. 启动客户端（自动拉起无边框桌面窗口）
 python server.py
 
-# （可选）仅启动后台服务，不自动弹窗
+# 仅后台静默启动（不弹主窗）
 python server.py --no-window
 
-# （可选）指定自定义数据目录（绿色便携模式）
+# 绿色便携模式（自定义数据目录）
 set WECHAT_GROUP_AI_DATA_DIR=D:\MyWeChatAIData
 python server.py
 ```
 
-**自行构建 Windows 安装包**（需安装 `pyinstaller` 与 [Inno Setup 6](https://jrsoftware.org/isinfo.php)）：
+自行构建安装包（需 `pyinstaller` + [Inno Setup 6](https://jrsoftware.org/isinfo.php)）：
 
 ```bat
 pip install pyinstaller
 build_installer.bat
 ```
 
-打包产物会输出至 `release\WeChatGroupAI-Setup-v2.3.0.exe`。本项目同时配置了 [GitHub Actions 云端打包工作流](./.github/workflows/release.yml)，每个 Release 安装包均可溯源验证。
+产物输出至 `release\WeChatGroupAI-Setup-v2.4.0.exe`（同时提供 [GitHub Actions 云端自动构建与 SHA-256 校验](./.github/workflows/release.yml)）。
 
 ---
 
-## 技术架构与零封号原理
+## 技术架构与安全护栏
 
 ```mermaid
 flowchart LR
     subgraph LocalWin["你的 Windows 电脑（100% 本地运行）"]
-        WX["Windows 微信 4.x<br/>独立群小窗（后台置底）"] -->|"UIA 只读树"| PS["wechat_reader.ps1<br/>+ window_dock.ps1"]
-        WXFile["本地已下载群文件<br/>PDF / DOCX / XLSX / PPTX"] -->|"本地解析"| FP["file_parser.py<br/>+ WinRT 离线 OCR"]
+        WX["Windows 微信 4.x<br/>独立群/私聊小窗（隐形托管）"] -->|"UIA 只读树"| PS["wechat_reader.ps1<br/>+ window_cloak.py"]
+        WXFile["本地群文件 & 知识库文档<br/>PDF / DOCX / XLSX / PPTX"] --> FP["file_parser.py<br/>+ kb_engine.py (BM25/Q&A)"]
         PS --> SRV["server.py<br/>本地 HTTP 服务 & 持久化存储"]
         FP --> SRV
         SRV --> UI["现代桌面客户端 UI<br/>Edge/Chrome --app 无边框窗口"]
-        SRV --> AG["agent_engine.py<br/>5 工具 ReAct 深度思考引擎"]
-        SCH["scheduler.py<br/>定时任务 & 桌面通知"] --> AG
-        SRV --> DATA[("%LOCALAPPDATA%\\WeChatGroupAI<br/>聊天缓存 / 台账 / 密钥配置")]
+        SRV --> AG["agent_engine.py<br/>5 工具 ReAct 深度思考参谋"]
+        SRV --> BOT["reply_engine.py<br/>智能机器人 + 沙盒 + 兜底安全墙"]
+        SCH["scheduler.py<br/>多群定时收集 & 定时发消息"] --> AG
+        SCH --> BOT
+        BOT -->|"人工确认 / 10s可拦截<br/>双校验窗口标题"| SND["wechat_sender.ps1<br/>UIA + 剪贴板安全写入"]
+        SND -.->|"填入输入框 / 校验后发送"| WX
+        SRV --> DATA[("%LOCALAPPDATA%\\WeChatGroupAI<br/>缓存 / 知识库 / 台账 / 密钥")]
     end
 
-    AG -->|"仅在提问/定时任务时<br/>使用你自己的 API Key 直连"| LLM["大模型官网 API<br/>DeepSeek / 智谱 / 通义 / Kimi / 豆包 / 自定义"]
+    AG -->|"BYOK 直连官网"| LLM["大模型官网 API<br/>DeepSeek / 智谱 / 通义 / Kimi / 豆包 / 自定义"]
+    BOT -->|"BYOK 直连官网"| LLM
 ```
 
-### 隐私与安全承诺（硬红线）
-1. **绝不触碰微信风控红线**：不使用 DLL 注入、内存 Hook、抓包逆向或模拟键鼠，不破解微信加密数据库（`.db`）或加密图片（`.dat`）。
-2. **严格只读，绝不代发**：软件不具备向任何微信群发送消息的代码能力，彻底杜绝 AI 误发社死风险。
-3. **无任何中转服务器**：聊天缓存、台账数据与 API 密钥全部保存在你本机 `%LOCALAPPDATA%\WeChatGroupAI\` 目录；模型请求直接从你电脑发往你选择的 AI 官方接口。
-4. **代码与构建完全透明**：100% MIT 开源，核心依赖极简（几乎全为 Python 标准库 + 原生 PowerShell），支持源码审查与自行编译。
+### 隐私与安全原则（透明可审计）
+1. **零外挂、零逆向**：绝不使用 DLL 注入、内存 Hook、微信协议抓包，绝不破解微信加密数据库（`.db`）或加密图片（`.dat`）。
+2. **发送能力全链路护栏**：微信发送模块仅通过系统级 UIA + 剪贴板操作你已打开的窗口，默认**「人工确认 / 填入输入框」**模式；启用自动发送时强制开启 **10 秒可拦截倒计时 + 自定义冷却与每日上限 + 查无依据默认静默 + 发送前逐窗校验标题 + 全局一键紧急暂停**，绝不盲发、绝不误发他群。
+3. **100% 本地私有存储**：聊天缓存、知识库文档、Q&A、台账与 API 密钥全保存在本机 `%LOCALAPPDATA%\WeChatGroupAI\`，无任何中转服务器。
+4. **极简纯透明开源**：MIT 协议开源，除 `pypdf` 外几乎全部基于 Python 标准库与原生 PowerShell，支持源码审查与自行编译。
 
 ---
 
-## Roadmap（演进路线图）
+## Roadmap
 
-- [x] **v1.0**：Windows 微信 4.x UIA 只读同步、多群管理、自动制表、标准 Windows 一键安装包
-- [x] **v1.1**：统一 6 大模型极简设置中心、群文件（PDF/Office）自动解析、离线中文 OCR、贴图/上传附件直问
-- [x] **v2.0**：独立小窗后台无感藏身、5 工具多步深度思考 Agent、可视化定时收集任务、持久化台账 & Excel 导出、桌面通知与开机静默自启
-- [x] **v2.1**：真正隐形托管（桌面/任务栏/Alt+Tab 完全隐藏）、程序内一键呼出小窗、切走自动重新隐形与退出自动还原保护
-- [x] **v2.2**：后台静默补录历史（新加群免手动滚屏）+ 群成员昵称自动识别 + 高清精准图片抠图 + 多模态模型自动识别原图直传（免 OCR）
-- [ ] **v2.3**：支持定时任务简报推送至飞书 / 钉钉 / 企业微信 Webhook、跨多群联合检索汇总、跟随系统暗黑模式
-- [ ] **长期规划**：支持本地 Ollama / LM Studio 零成本完全离线推理指南与一键配置预设
+- [x] **v1.0–v1.1**：Windows 微信 4.x UIA 监听、6 大模型极简设置、PDF/Office 自动解析与离线 OCR
+- [x] **v2.0–v2.1**：5 工具深度思考 Agent、持久化台账 & Excel 导出、定时任务、真正隐形托管与一键呼出
+- [x] **v2.2–v2.3**：后台静默补录历史、高清抠图与多模态原图直传、群昵称高准度识别、单实例防多开与脱敏日志
+- [x] **v2.4**：企微级「智能机器人」工作台（人设 + 共享知识库 + 3 档触发 + 查无静默 + 沙盒试聊）、多群定时发消息、真人微信润色、1 对 1 私聊与群聊自适应视角、全新悬浮品牌图标
+- [ ] **v2.5 规划**：智能机器人「API 模式」（对接 Coze / Dify / 企业自有智能体 Webhook）、定时简报推送至飞书/钉钉/企微 Webhook、跟随系统暗黑模式与本地 Ollama 一键预设
 
-欢迎在 [Issues](https://github.com/c362305404-dot/wechat-group-ai/issues) 提出你最希望落地的群聊自动化场景！
+欢迎在 [Issues](https://github.com/c362305404-dot/wechat-group-ai/issues) 提出你的业务场景与需求！
 
 ---
 
 ## 参与贡献 & 开源协议
 
-- 欢迎提交 Bug 反馈、场景模板与 Pull Request，请先阅读 [**贡献指南 (CONTRIBUTING.md)**](./CONTRIBUTING.md) 与 [**安全政策 (SECURITY.md)**](./SECURITY.md)。
-- 本项目基于 [**MIT License**](./LICENSE) 开源，仅供个人效率提升与合规学习交流，请勿用于任何侵犯他人隐私或违反平台规范的用途。
+- 欢迎提交 Bug 反馈、机器人角色模板与 Pull Request，请阅读 [**贡献指南**](./CONTRIBUTING.md) 与 [**安全政策**](./SECURITY.md)。
+- 基于 [**MIT License**](./LICENSE) 开源，仅供个人效率提升与合规学习交流。
 
 <div align="center">
 
-### 如果这个项目帮你省下了每天爬楼的时间，请点一颗免费的 ⭐ Star 支持！
+### 如果这个项目帮你把微信群和客户咨询真正管起来了，欢迎点一颗免费的 ⭐ Star 支持！
 
 [![Star History Chart](https://api.star-history.com/svg?repos=c362305404-dot/wechat-group-ai&type=Date)](https://star-history.com/#c362305404-dot/wechat-group-ai&Date)
 

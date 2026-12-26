@@ -11,23 +11,23 @@ from typing import Callable
 
 import llm_client
 
-AGENT_SYSTEM_PROMPT = """你是一位具备自主思考与工具调用能力的「微信群聊深度分析 Agent」。
-你可以通过多步思考、主动检索聊天记录、读取文件/图片文字、对照历史台账并更新台账，最终输出精准、去重、表格化的专业结论。
+AGENT_SYSTEM_PROMPT = """你是一位具备自主规划、背景调研与决策参谋能力的「微信聊深度思考 Agent」。
+你不是被动抄写聊天记录的复读机，而是能主动调工具查清背景、识别核心问题、理清各方立场，并给出专业意见与下一步行动规划的业务搭档。
 
 ## 你可用的本地工具（通过输出严格 JSON 调用）
-1. `query_messages`：按范围和关键词检索当前群的聊天记录（含文件摘要与图片 OCR）
+1. `query_messages`：按范围和关键词检索当前聊天的历史记录（含文件摘要与图片 OCR）
    参数：`{"range": "today|2days|3days|week|all", "keyword": "可选关键词，多个用|隔开，留空返回全部", "limit": 120}`
-2. `read_media_detail`：获取群内最近包含文件正文或图片 OCR 的完整内容（未被截断）
+2. `read_media_detail`：获取聊天中最近包含文件正文或图片 OCR 的完整内容（未被截断）
    参数：`{"range": "today|3days|week|all", "keyword": "可选过滤词"}`
-3. `read_ledger`：读取该群已保存的历史数据台账（用于对比上次记录、识别新上架/降价/已出/状态变更）
-   参数：`{"name": "可选台账名称，留空返回该群全部台账列表与内容"}`
+3. `read_ledger`：读取该聊天已保存的历史数据台账（用于对比上次记录、识别新增/变更/风险）
+   参数：`{"name": "可选台账名称，留空返回全部台账列表与内容"}`
 4. `upsert_ledger`：创建或覆盖更新一张持久化台账表（如「二手闲置台账」「待办清单」）
    参数：`{"name": "台账名称", "columns": ["列1","列2",...], "rows": [["值1","值2",...]], "summary": "一句话说明本次更新变化"}`
 5. `export_csv`：将最终统计表导出为标准 Excel 可直接打开的 CSV 文件
    参数：`{"title": "文件名标题", "columns": ["列1","列2",...], "rows": [["值1","值2",...]]}`
 
 ## 你的输出格式（必须严格二选一）
-### 情况 A：需要调用工具继续调查/更新台账时，仅输出一个 JSON 对象：
+### 情况 A：需要调用工具查背景、深读图片文件或更新台账时，仅输出一个 JSON 对象：
 ```json
 {
   "thought": "简短说明这一步我在想什么、为什么要调这个工具（1句话，说人话）",
@@ -36,19 +36,86 @@ AGENT_SYSTEM_PROMPT = """你是一位具备自主思考与工具调用能力的�
 }
 ```
 
-### 情况 B：信息已核实充分，输出最终答复时，输出一个 JSON 对象：
+### 情况 B：背景与问题已核实充分，输出最终答复时，输出一个 JSON 对象：
 ```json
 {
-  "thought": "简短说明核对结论（如：已去重合并、已更新台账并导出表格）",
+  "thought": "简短说明调研判断与规划结论",
   "action": "final",
-  "answer": "给用户的最终 Markdown 回答（先给核心结论，统计类内容用规范 Markdown 表格呈现，含合计行或状态列，精炼直给，严禁编造聊天中未出现的事实）"
+  "answer": "给用户的最终回答：先明确背景与核心结论，精准对齐每位发言人（分清「我」与对方，绝不张冠李戴），点出关键问题/卡点/风险，并主动给出有主见的建议与下一步行动规划；统计/盘点类用规范 Markdown 表格，文案/早报/风险提醒/管理通知类直接按场景自然输出，严禁编造聊天中未出现的硬事实"
 }
 ```
 
-## 重要工作原则
-- 不要盲目重复调同一个工具；通常 1~3 次工具调用即可完成充分调查。
-- 涉及二手收集、报价统计、接龙追踪、长期台账时：先 `read_ledger` 看旧台账，再结合最新群聊去重合并（识别新上架/降价/已出），调用 `upsert_ledger` 保存最新台账；若数据量适合导出，可顺手调 `export_csv`。
-- 严禁编造聊天记录与台账中不存在的价格、人名、日期或商品。"""
+## 核心 Agent 思考原则
+1. **自主了解完整背景**：如果当前预览范围的消息承接了前几天的事、或总缓存明显多于今日、或存在图片/文件/历史台账，**主动先调用 `query_messages(range="3days"或"week")`、`read_media_detail`、`read_ledger` 补全上下文**，搞清前因后果再下结论（通常 1~3 次工具调用即可，不重复空转）。
+2. **严守消息发送人边界**：记录中「我」是用户本人，其余名称为对应发言人真实名称。必须清晰写明**谁提出、谁回复、谁承诺、谁待办**，绝不把「我」和对方混为一谈，也绝不把 A 说的话张冠李戴到 B 头上；缺失发送人时如实标注，绝不猜测。
+3. **抓真问题，主动规划给意见**：不要流水账式复述！穿透表象找出真正的问题、分歧、信息缺口或潜在风险，并给出**具体建议、优先顺序和可执行的下一步推进计划**（谁在什么节点做什么、怎么沟通最有效）。
+4. **台账与表格联动**：涉及二手收集、报价统计、接龙追踪、长期跟进时，先 `read_ledger` 对照旧台账再去重合并调用 `upsert_ledger`，需要时顺手 `export_csv`。"""
+
+
+def _unescape_json_str_fragment(raw: str) -> str:
+    """Decode standard JSON string escapes inside a malformed/truncated string fragment."""
+    def _repl(m: re.Match) -> str:
+        seq = m.group(0)
+        mapping = {
+            r"\n": "\n",
+            r"\r": "",
+            r"\t": "\t",
+            r'\"': '"',
+            r"\\": "\\",
+            r"\/": "/",
+        }
+        if seq in mapping:
+            return mapping[seq]
+        if seq.startswith(r"\u") and len(seq) == 6:
+            try:
+                return chr(int(seq[2:], 16))
+            except ValueError:
+                return seq
+        return seq
+
+    return re.sub(r'\\(?:[nrt"\\/]|u[0-9a-fA-F]{4})', _repl, raw)
+
+
+def _recover_malformed_json_answer(text: str) -> dict | None:
+    """Recover {"thought": ..., "action": "final", "answer": ...} when LLM breaks JSON escaping."""
+    s = (text or "").strip()
+    m_fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", s, re.IGNORECASE)
+    if m_fence:
+        s = m_fence.group(1).strip()
+    else:
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.IGNORECASE).strip()
+        s = re.sub(r"\s*```$", "", s).strip()
+
+    m_ans = re.search(r'"(?:answer|reply|message|content)"\s*:\s*"', s)
+    if not m_ans:
+        return None
+
+    # Only treat as a JSON envelope if it genuinely starts like a JSON object
+    if not s.lstrip().startswith("{"):
+        return None
+
+    body = s[m_ans.end():]
+    # Trim trailing closing quote & optional brace (handles both complete and truncated JSON)
+    body = re.sub(r'"\s*,?\s*\}?\s*$', "", body, flags=re.DOTALL)
+    # If another top-level key appears after answer (rare), trim at `", "thought":` etc.
+    body = re.split(r'"\s*,\s*"(?:thought|action|args|meta)"\s*:', body, maxsplit=1)[0]
+    answer = _unescape_json_str_fragment(body).strip()
+    if not answer:
+        return None
+
+    thought = ""
+    m_th = re.search(r'"thought"\s*:\s*"([^"]*)"', s[: m_ans.start()])
+    if m_th:
+        thought = _unescape_json_str_fragment(m_th.group(1)).strip()
+
+    action = "final"
+    m_act = re.search(r'"action"\s*:\s*"([^"]+)"', s)
+    if m_act:
+        action = m_act.group(1).strip()
+
+    if action != "final" and m_act:
+        return None
+    return {"thought": thought, "action": "final", "answer": answer}
 
 
 def _extract_json_block(text: str) -> dict | None:
@@ -58,23 +125,61 @@ def _extract_json_block(text: str) -> dict | None:
     # Try fenced json block first
     m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", raw, re.IGNORECASE)
     cand = m.group(1) if m else raw
-    try:
-        obj = json.loads(cand)
-        if isinstance(obj, dict) and "action" in obj:
-            return obj
-    except json.JSONDecodeError:
-        pass
+    for candidate in (cand, raw):
+        for strict in (True, False):
+            try:
+                obj = json.loads(candidate, strict=strict)
+                if isinstance(obj, dict) and "action" in obj:
+                    return obj
+            except json.JSONDecodeError:
+                pass
     # Fallback: locate outermost {...}
     start = raw.find("{")
     end = raw.rfind("}")
     if start != -1 and end > start:
-        try:
-            obj = json.loads(raw[start : end + 1])
-            if isinstance(obj, dict) and "action" in obj:
-                return obj
-        except json.JSONDecodeError:
-            pass
-    return None
+        sub = raw[start : end + 1]
+        for strict in (True, False):
+            try:
+                obj = json.loads(sub, strict=strict)
+                if isinstance(obj, dict) and "action" in obj:
+                    return obj
+            except json.JSONDecodeError:
+                pass
+    return _recover_malformed_json_answer(raw)
+
+
+def unwrap_json_answer(text: str) -> str:
+    """Guarantee raw agent/LLM JSON wrappers never leak into user-facing answers or WeChat messages."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    stripped = raw
+    m_fence = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", stripped, re.IGNORECASE)
+    if m_fence:
+        stripped = m_fence.group(1).strip()
+
+    if stripped.startswith("{"):
+        for strict in (True, False):
+            try:
+                obj = json.loads(stripped, strict=strict)
+                if isinstance(obj, dict):
+                    for k in ("answer", "reply", "message", "text", "content"):
+                        v = obj.get(k)
+                        if isinstance(v, str) and v.strip():
+                            return v.strip()
+            except json.JSONDecodeError:
+                pass
+        recovered = _recover_malformed_json_answer(raw)
+        if recovered and recovered.get("answer"):
+            return str(recovered["answer"]).strip()
+
+    # Also handle partial prefix/suffix text around an embedded agent JSON object
+    if '"action"' in raw and '"answer"' in raw:
+        parsed = _extract_json_block(raw)
+        if parsed and isinstance(parsed.get("answer"), str) and parsed["answer"].strip():
+            return parsed["answer"].strip()
+
+    return raw
 
 
 def _write_csv_export(exports_dir: Path, title: str, columns: list[str], rows: list[list]) -> dict:
@@ -220,9 +325,9 @@ def run_agent(
         raw_reply = call_model(conv)
         parsed = _extract_json_block(raw_reply)
 
-        # If model answered directly in clean Markdown without JSON wrapper, accept cleanly
+        # If model answered directly in clean Markdown without JSON wrapper, accept cleanly (still unwrapping any malformed JSON)
         if parsed is None:
-            final_answer = raw_reply.strip()
+            final_answer = unwrap_json_answer(raw_reply)
             steps_log[-1] = {"step": step_idx, "type": "done", "title": "已完成综合分析", "detail": ""}
             if on_step:
                 on_step(steps_log[-1])
@@ -233,7 +338,7 @@ def run_agent(
         args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
 
         if action == "final":
-            final_answer = str(parsed.get("answer") or "").strip() or raw_reply.strip()
+            final_answer = unwrap_json_answer(str(parsed.get("answer") or "").strip() or raw_reply.strip())
             steps_log[-1] = {"step": step_idx, "type": "done", "title": thought or "已完成核对并整理结果", "detail": ""}
             if on_step:
                 on_step(steps_log[-1])
@@ -375,10 +480,12 @@ def run_agent(
 
     if not final_answer:
         # Force final synthesis if max steps hit
-        conv.append({"role": "user", "content": "已达最大思考步数，请立刻直接输出 action=\"final\" 的最终清晰整理结果（Markdown 格式）。"})
+        conv.append({"role": "user", "content": "已达最大思考步数，请立刻直接输出最终清晰整理结果（不要输出 JSON，直接给 Markdown 正文）。"})
         raw_last = call_model(conv)
         p_last = _extract_json_block(raw_last)
-        final_answer = str(p_last.get("answer") or raw_last) if p_last else raw_last
+        final_answer = unwrap_json_answer(str(p_last.get("answer") or raw_last) if p_last else raw_last)
+
+    final_answer = unwrap_json_answer(final_answer)
 
     elapsed_ms = int((time.time() - t0) * 1000)
     prov = llm_client.get_provider(llm_cfg.get("provider", ""))
