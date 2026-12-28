@@ -4,6 +4,24 @@ All notable changes to **WeChat Group AI (微信群 AI 助手)** are documented 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.1] - 2026-12-28
+
+### Added
+- **Dual-Engine WeChat 4.x Compatibility (UIA Primary + Zero-Hook Vision OCR Auto-Fallback)**:
+  - Automatically detects Windows 10/11 machines where WeChat 4.x runs GPU hardware rendering (`MMUIRenderSubWindowHW`) with its Qt UIA accessibility gate closed (`WM_GETOBJECT` returns `0`), seamlessly switching to **Vision Compatibility Mode** with zero hooks, zero DLL injection, and no Narrator required.
+  - Built-in 3-stage pixel capture ladder in `wechat_reader.ps1` (`PrintWindow(parent)` → `PrintWindow(GPU child)` → unoccluded `DWM CopyFromScreen` with 4-point `WindowFromPoint` occlusion verification), fast viewport change hashing (0% idle CPU), pixel-segmented bubbles/avatars/nicknames/time-dividers, Windows offline Chinese OCR (`Windows.Media.Ocr`), smart wrapped-line joining, and Win32 coordinate fallback in `wechat_sender.ps1`.
+  - GPU-only Vision windows automatically skip off-screen auto-cloaking so DirectComposition rendering never freezes.
+- **Built-In Environment Diagnostics & 1-Click Recovery**:
+  - Automatic Win32 Token elevation detection (`uipi_admin_mismatch`) with 1-click **「以管理员身份重启助手」** (standard Windows UAC relaunch + `--wait-takeover` single-instance mutex handoff).
+  - Built-in 1-click **「软渲重开微信（尝试原生模式）」** launching `Weixin.exe` with `QT_OPENGL=software`, `QT_ANGLE_PLATFORM=warp`, `QT_ACCESSIBILITY=1`, and `--disable-gpu`, falling back cleanly to Vision Mode if WeChat ignores software rendering.
+  - Multi-class / multi-locator UIA resilience (`Qt*QWindowIcon`, `mmui::RecyclerListView`, fallback title/session locators, `FromHandle` direct binding).
+- **Native Windows System Tray Icon (`tray_icon.py`, +0 KB Dependencies)**:
+  - Pure-Win32 `Shell_NotifyIconW` notification area icon: closing the main window (`×`) now folds cleanly to the bottom-right Windows system tray while keeping 24/7 monitoring, Smart Bots, and Scheduled Tasks active.
+  - Left-click / double-click opens or restores the main window; right-click opens a native Windows context menu (`打开主界面` / `恢复全部隐形群小窗` / `退出微信群 AI 助手`); auto-recovers on Windows Explorer restarts (`TaskbarCreated`).
+
+### Fixed
+- **Instant Desktop, Start Menu & Window Icon Refresh**: Ships standalone `app.ico` in `{app}`, binds desktop and Start Menu `.lnk` shortcuts directly to `{app}\app.ico`, flushes Windows Shell icon cache (`SHChangeNotify` + `ie4uinit.exe -show`) post-install, sets `WM_SETICON` directly on the Edge/Chrome `--app` window, and disables stale favicon caching.
+
 ## [2.4.0] - 2026-12-26
 
 ### Added

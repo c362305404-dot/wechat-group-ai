@@ -25,10 +25,11 @@ import kb_engine
 import llm_client
 import reply_engine
 import scheduler
+import tray_icon
 import window_cloak
 
 APP_NAME = "WeChatGroupAI"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 
 # Bundle directory (supports both source run and PyInstaller frozen exe)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -64,12 +65,14 @@ AUTO_BACKFILLED: set[str] = set()
 
 STATE_LOCK = threading.RLock()
 SERVER_REF: ThreadingHTTPServer | None = None
+TRAY_REF: tray_icon.TrayIconManager | None = None
 STOP_EVENT = threading.Event()
 BOOT_ID = uuid.uuid4().hex[:8]
 APP_WIN_TITLE = "微信群 AI 助手"
 APP_WIN_LOCK = threading.Lock()
 APP_WINDOW_HWND = 0
 _LAST_WIN_LAUNCH_AT = 0.0
+_TRAY_FOLD_NOTIFIED = False
 _SINGLE_MUTEX_HANDLE = 0
 
 CN_NUM_MAP = {
@@ -1030,6 +1033,9 @@ class AppState:
         ensure_storage()
         self.wechat_running = False
         self.legacy_wechat_running = False
+        self.wechat_diag: dict = {}
+        self._last_logged_diag = ""
+        self._last_logged_vdiag: dict[str, str] = {}
         self.last_poll_at = ""
         self.last_error = ""
         self._last_logged_err = ""
@@ -1063,6 +1069,15 @@ class AppState:
             self.last_poll_at = ts
             self.wechat_running = bool(payload.get("wechat_running"))
             self.legacy_wechat_running = bool(payload.get("legacy_wechat_running"))
+            raw_diag = payload.get("diag") if isinstance(payload.get("diag"), dict) else {}
+            self.wechat_diag = _normalize_wechat_diag(raw_diag)
+            diag_sig = f"{self.wechat_diag.get('code','')}|{self.wechat_diag.get('wechat_version','')}|{self.wechat_diag.get('self_elevated')}|{self.wechat_diag.get('wechat_elevated')}|{len(self.wechat_diag.get('win32_windows') or [])}"
+            if self.wechat_diag.get("code") and diag_sig != self._last_logged_diag:
+                self._last_logged_diag = diag_sig
+                if self.wechat_diag.get("code") not in ("ok", "vision_ocr_active"):
+                    LOG.warning("wechat diag %s", diag_sig)
+                else:
+                    LOG.info("wechat diag %s", diag_sig)
             self.last_error = payload.get("error") or ""
             if self.last_error and self.last_error != self._last_logged_err:
                 self._last_logged_err = self.last_error
@@ -1086,6 +1101,14 @@ class AppState:
                     pid = int(snap.get("pid") or 0)
                     if md and md != prev_md:
                         LOG.info("group mode changed group_id=%s %s->%s hwnd=%s", gid, prev_md, md, hwnd)
+                    snap_engine = str(snap.get("engine") or "uia")
+                    vdiag = snap.get("vision_diag") if isinstance(snap.get("vision_diag"), dict) else {}
+                    cap_src = str(vdiag.get("cap_src") or "")
+                    if snap_engine == "vision_ocr" and vdiag:
+                        vsig = f"{cap_src}|{vdiag.get('size','')}|{vdiag.get('varied',0)}|{vdiag.get('blocks',0)}|{vdiag.get('ocr_eng','')}|{vdiag.get('ocr_lines',0)}|{vdiag.get('ocr_err','')}"
+                        if vsig != self._last_logged_vdiag.get(gid):
+                            self._last_logged_vdiag[gid] = vsig
+                            LOG.info("vision_diag group_id=%s %s", gid, vsig)
                     # Skip ingesting mid-scroll frames while silent history backfill is running for this group
                     if gid not in BACKFILL_RUNNING:
                         newly_ingested = self.stores[gid].ingest(snap, ts)
@@ -1096,7 +1119,12 @@ class AppState:
                         self.stores[gid].hwnd = hwnd or self.stores[gid].hwnd
                         self.stores[gid].pid = pid or self.stores[gid].pid
                         self.stores[gid].last_poll_at = ts
-                    CLOAK.observe_group_window(gid, gn, hwnd, pid, md)
+                    # Never auto-cloak GPU-only Vision windows whose PrintWindow fails (they need on-screen DWM capture)
+                    if snap_engine == "vision_ocr" and cap_src and not cap_src.startswith("pw"):
+                        if cap_src == "cloaked_gpu" and gid in CLOAK.records:
+                            CLOAK.release_group(gid, focus=False)
+                    else:
+                        CLOAK.observe_group_window(gid, gn, hwnd, pid, md)
                     # Auto-backfill today's history once when a newly added group's independent window connects
                     if (
                         md == "independent_window"
@@ -1169,7 +1197,35 @@ def run_ps_reader(args: list[str], timeout: int = 12) -> dict:
     return json.loads(out.splitlines()[-1])
 
 
-def launch_wechat() -> dict:
+def ensure_qt_accessibility_env() -> bool:
+    """Persist official Qt environment variable QT_ACCESSIBILITY=1 for current user."""
+    os.environ["QT_ACCESSIBILITY"] = "1"
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "QT_ACCESSIBILITY", 0, winreg.REG_SZ, "1")
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 500, None)
+        return True
+    except Exception:
+        return False
+
+
+def find_wechat_exe() -> Path | None:
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Tencent\Weixin") as k:
+                inst, _ = winreg.QueryValueEx(k, "InstallPath")
+                cand = Path(str(inst)) / "Weixin.exe"
+                if cand.exists():
+                    return cand
+        except Exception:
+            pass
     candidates = [
         Path(r"C:\Program Files\Tencent\Weixin\Weixin.exe"),
         Path(r"C:\Program Files (x86)\Tencent\Weixin\Weixin.exe"),
@@ -1177,22 +1233,167 @@ def launch_wechat() -> dict:
     ]
     for p in candidates:
         if p.exists():
-            subprocess.Popen([str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return {"ok": True, "message": "正在启动电脑微信，请在微信登录后稍等 2 秒。"}
+            return p
+    return None
+
+
+def launch_wechat() -> dict:
+    ensure_qt_accessibility_env()
+    exe = find_wechat_exe()
+    if exe:
+        env = dict(os.environ)
+        env["QT_ACCESSIBILITY"] = "1"
+        subprocess.Popen([str(exe)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"ok": True, "message": "正在以无障碍兼容模式启动电脑微信，请在微信登录后稍等 2 秒。"}
     return {"ok": False, "error": "未在默认目录找到微信 4.0+，请手动打开电脑微信或前往官网下载。"}
 
 
-def probe_wechat_group(group_name: str) -> dict:
+def restart_wechat_with_accessibility() -> dict:
+    """Safely restart Weixin.exe with software-render & Qt accessibility flags; falls back cleanly to Vision OCR if WeChat ignores them."""
+    ensure_qt_accessibility_env()
+    exe = find_wechat_exe()
+    if not exe:
+        return {"ok": False, "error": "未找到 Weixin.exe 安装路径，请手动退出并重开电脑微信。"}
+    CLOAK.restore_all(mark_released=False)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.run(["taskkill", "/IM", "Weixin.exe"], capture_output=True, timeout=6, creationflags=creationflags)
+    time.sleep(1.2)
+    subprocess.run(["taskkill", "/F", "/IM", "Weixin.exe"], capture_output=True, timeout=6, creationflags=creationflags)
+    time.sleep(0.8)
+    env = dict(os.environ)
+    env["QT_ACCESSIBILITY"] = "1"
+    env["QT_OPENGL"] = "software"
+    env["QT_ANGLE_PLATFORM"] = "warp"
+    subprocess.Popen(
+        [str(exe), "--disable-gpu"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    LOG.info("wechat restarted with QT_OPENGL=software + --disable-gpu + QT_ACCESSIBILITY=1 exe=%s", exe)
+    return {
+        "ok": True,
+        "restarted": True,
+        "message": "已用软件渲染模式重开电脑微信，请在微信登录后点「重新检测」（若仍未开放原生控件，双击群弹小窗即可自动走视觉模式）。",
+    }
+
+
+def _normalize_wechat_diag(raw_diag: dict | None) -> dict:
+    d = dict(raw_diag) if isinstance(raw_diag, dict) else {}
+    wins = d.get("win32_windows") or []
+    if isinstance(wins, dict):
+        wins = [wins]
+    d["win32_windows"] = [w for w in wins if isinstance(w, dict)]
+    return d
+
+
+def _diag_guidance(diag: dict | None) -> dict | None:
+    d = _normalize_wechat_diag(diag)
+    code = str(d.get("code") or "")
+    ver = str(d.get("wechat_version") or "").strip()
+    ver_tag = f"（微信 {ver}）" if ver else ""
+    win_titles = [
+        str(w.get("title") or "").strip()
+        for w in d.get("win32_windows") or []
+        if str(w.get("title") or "").strip()
+    ]
+    win_hint = "、".join(dict.fromkeys(win_titles[:3]))
+    if code == "uipi_admin_mismatch":
+        return {
+            "code": code,
+            "level": "error",
+            "action": "relaunch_admin",
+            "message": f"检测到电脑微信{ver_tag}正以「管理员权限」运行，而本助手是普通权限，被 Windows 拦截无法读取聊天内容。请点下方「以管理员身份重启助手」，或彻底退出微信后重新打开。",
+        }
+    if code == "vision_need_popup":
+        return {
+            "code": code,
+            "level": "warn",
+            "action": "vision_need_popup",
+            "message": f"已自动切换「视觉兼容模式」{ver_tag}（免讲述人、零外挂）。请在电脑微信左侧双击目标群弹出独立小窗后点「重新检测」，或点下方尝试软渲重开微信切原生模式。",
+        }
+    if code == "vision_ocr_active":
+        return None
+    if code == "qt_uia_dormant":
+        seen_part = f"「{win_hint}」" if win_hint else ""
+        sr_on = bool(d.get("sr_flag"))
+        obj25 = d.get("wm_obj25", 0)
+        u_wins = d.get("uia_wins", 0)
+        u_desc = d.get("uia_desc", 0)
+        cls_list = d.get("sample_classes") or []
+        if isinstance(cls_list, str):
+            cls_list = [cls_list]
+        cls_str = ",".join(str(x) for x in cls_list[:4]) or "-"
+        detail = f"wx={ver or '?'} · sr={1 if sr_on else 0} · obj25={obj25} · uia={u_wins}/{u_desc} · cls={cls_str}"
+        steps_tip = (
+            "若重开微信后仍未读到，请按 3 步开启微信 4.x 控件：① 彻底退出微信 → ② 按 Win+Ctrl+Enter 闪开系统「讲述人」→ ③ 重开并登录微信，聊天窗口出来后再按 Win+Ctrl+Enter 关掉讲述人即可。"
+            if sr_on
+            else "微信 4.x 仅在启动时读取无障碍状态，已运行的微信不会中途开启。可点下方一键写入配置并重开微信，或升级微信至最新 4.2.2.14+。"
+        )
+        return {
+            "code": code,
+            "level": "error",
+            "action": "wake_uia",
+            "message": f"已检测到微信窗口{seen_part}{ver_tag}，但微信无障碍控件树未激活。{steps_tip}",
+            "detail": detail,
+        }
+    if code == "wechat_minimized_to_tray":
+        return {
+            "code": code,
+            "level": "warn",
+            "action": "rescan",
+            "message": f"电脑微信{ver_tag}正在托盘后台运行，当前没有展开任何窗口。请点开微信主窗口或双击群聊弹小窗后再刷新。",
+        }
+    return None
+
+
+def relaunch_as_admin() -> dict:
+    if sys.platform != "win32":
+        return {"ok": False, "error": "仅支持 Windows 系统"}
+    import ctypes
+
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        params = "--wait-takeover"
+        cwd = str(Path(sys.executable).resolve().parent)
+    else:
+        exe = sys.executable
+        params = f'"{Path(__file__).resolve()}" --wait-takeover'
+        cwd = str(Path(__file__).resolve().parent)
+
+    ret = int(ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, cwd, 1) or 0)
+    if ret <= 32:
+        return {"ok": False, "error": "已取消管理员授权，也可以尝试彻底退出微信后重新双击打开微信。"}
+
+    def _delayed_exit() -> None:
+        time.sleep(0.25)
+        if TRAY_REF is not None:
+            TRAY_REF.stop()
+        CLOAK.restore_all(mark_released=False)
+        STOP_EVENT.set()
+        window_cloak.release_single_instance_mutex(_SINGLE_MUTEX_HANDLE)
+        if SERVER_REF is not None:
+            SERVER_REF.shutdown()
+
+    threading.Thread(target=_delayed_exit, daemon=True).start()
+    return {"ok": True, "relaunching": True, "message": "正在以管理员身份重启助手，请稍候 2 秒…"}
+
+
+def probe_wechat_group(group_name: str, wake_uia: bool = False) -> dict:
     name = (group_name or "").strip()
     if not name:
         raise ValueError("请输入微信群名称")
     b64 = base64.b64encode(name.encode("utf-8")).decode("ascii")
-    raw = run_ps_reader(["-ProbeGroupB64", b64], timeout=12)
+    ps_args = ["-ProbeGroupB64", b64]
+    if wake_uia:
+        ps_args.append("-WakeUia")
+    raw = run_ps_reader(ps_args, timeout=14 if wake_uia else 12)
     mode = raw.get("mode", "not_found")
     title = raw.get("window_title") or name
     count = raw.get("member_count") or ""
     vis = int(raw.get("visible_count") or 0)
     legacy = bool(raw.get("legacy_wechat_running"))
+    diag = _normalize_wechat_diag(raw.get("diag"))
     open_chats = raw.get("open_chats") or []
     if isinstance(open_chats, dict):
         open_chats = [open_chats]
@@ -1206,6 +1407,7 @@ def probe_wechat_group(group_name: str) -> dict:
                 "action": "download_wechat4",
                 "message": "检测到你正在使用旧版微信 3.x，需要升级到官方「微信 4.0+」才能读取群消息。",
                 "open_chats": [],
+                "diag": diag,
             }
         return {
             "connected": False,
@@ -1214,19 +1416,59 @@ def probe_wechat_group(group_name: str) -> dict:
             "action": "launch_wechat",
             "message": "电脑微信尚未打开，请先启动并登录电脑版微信。",
             "open_chats": [],
+            "diag": diag,
         }
     if mode in ("independent_window", "independent_minimized"):
+        eng = str(raw.get("engine") or "uia")
+        vdiag = raw.get("vision_diag") if isinstance(raw.get("vision_diag"), dict) else {}
+        cap_src = str(vdiag.get("cap_src") or "")
+        ocr_eng = str(vdiag.get("ocr_eng") or "")
+        eng_tag = "独立小窗 · 视觉兼容模式" if eng == "vision_ocr" else "独立小窗"
+        if eng == "vision_ocr" and vis == 0:
+            v_detail = (
+                f"cap={cap_src or '?'} · sz={vdiag.get('size','?')} · var={vdiag.get('varied',0)} · "
+                f"blk={vdiag.get('blocks',0)} · ocr={ocr_eng or '?'}/{vdiag.get('ocr_lines',0)}"
+                + (f" · err={vdiag.get('ocr_err')}" if vdiag.get("ocr_err") else "")
+            )
+            if cap_src in ("occluded_gpu", "cloaked_gpu"):
+                msg = f"已连上「{title}」（{eng_tag}），但微信小窗当前被其他窗口遮挡或隐藏，请把该小窗移到一旁露出来后即可读到消息。"
+                lvl = "warn"
+            elif ocr_eng in ("NONE", "ERR"):
+                msg = f"已连上「{title}」（{eng_tag}），但系统缺少 Windows 中文 OCR 组件，请在 Windows 设置 → 时间和语言 → 语言中安装简体中文功能包。"
+                lvl = "warn"
+            else:
+                msg = f"已连上「{title}」{count}（{eng_tag}），暂未读到消息（请确保小窗未最小化且有聊天内容）。"
+                lvl = "warn"
+            return {
+                "connected": True,
+                "level": lvl,
+                "mode": mode,
+                "engine": eng,
+                "hwnd": int(raw.get("hwnd") or 0),
+                "pid": int(raw.get("pid") or 0),
+                "window_title": title,
+                "member_count": count,
+                "visible_count": vis,
+                "message": msg,
+                "detail": v_detail,
+                "open_chats": open_chats,
+                "diag": diag,
+                "vision_diag": vdiag,
+            }
         return {
             "connected": True,
             "level": "ok",
             "mode": mode,
+            "engine": eng,
             "hwnd": int(raw.get("hwnd") or 0),
             "pid": int(raw.get("pid") or 0),
             "window_title": title,
             "member_count": count,
             "visible_count": vis,
-            "message": f"已连上「{title}」{count}（独立小窗），当前读到 {vis} 条消息。",
+            "message": f"已连上「{title}」{count}（{eng_tag}），当前读到 {vis} 条消息。",
             "open_chats": open_chats,
+            "diag": diag,
+            "vision_diag": vdiag,
         }
     if mode == "main_window":
         return {
@@ -1238,6 +1480,7 @@ def probe_wechat_group(group_name: str) -> dict:
             "visible_count": vis,
             "message": f"已连上「{title}」{count}，当前读到 {vis} 条消息。提示：在微信双击该群可弹小窗，切别的聊天不断连。",
             "open_chats": open_chats,
+            "diag": diag,
         }
     if mode == "session_preview_only":
         return {
@@ -1247,6 +1490,19 @@ def probe_wechat_group(group_name: str) -> dict:
             "window_title": title,
             "message": f"找到了「{title}」，请去电脑微信点开这个群（双击弹小窗更稳），点开后会自动变绿。",
             "open_chats": open_chats,
+            "diag": diag,
+        }
+    guide = _diag_guidance(diag)
+    if guide and not open_chats:
+        return {
+            "connected": False,
+            "level": guide["level"],
+            "mode": guide["code"],
+            "action": guide["action"],
+            "message": guide["message"],
+            "detail": guide.get("detail", ""),
+            "open_chats": [],
+            "diag": diag,
         }
     opened_names = "、".join(c.get("name", "") for c in open_chats if c.get("name"))
     hint = f"（当前打开的窗口：{opened_names}）" if opened_names else ""
@@ -1257,6 +1513,7 @@ def probe_wechat_group(group_name: str) -> dict:
         "action": "rescan",
         "message": f"微信里没看到「{name}」，可能改名或被折叠了{hint}。",
         "open_chats": open_chats,
+        "diag": diag,
     }
 
 
@@ -1438,7 +1695,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "public, max-age=3600")
+                self.send_header("Cache-Control", "no-cache, must-revalidate")
                 self.end_headers()
                 self.wfile.write(data)
                 return
@@ -1562,6 +1819,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         "data_dir": str(DATA_ROOT),
                         "wechat_running": STATE.wechat_running,
                         "legacy_wechat_running": STATE.legacy_wechat_running,
+                        "wechat_diag": STATE.wechat_diag,
                         "autostart": scheduler.get_autostart_status(),
                         "cloaked_count": CLOAK.cloaked_count(),
                         "last_poll_at": STATE.last_poll_at,
@@ -1629,11 +1887,15 @@ class AppHandler(BaseHTTPRequestHandler):
                     if nm and nm not in seen:
                         seen.add(nm)
                         merged.append(item)
+                diag = _normalize_wechat_diag(data.get("diag"))
+                guide = _diag_guidance(diag) if not merged else None
                 self._send_json({
                     "ok": True,
                     "wechat_running": bool(data.get("wechat_running")),
                     "legacy_wechat_running": bool(data.get("legacy_wechat_running")),
                     "chats": merged,
+                    "diag": diag,
+                    "guidance": guide,
                 })
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -1790,6 +2052,55 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/wechat/launch":
             self._send_json(launch_wechat())
+            return
+
+        if path == "/api/wechat/wake-uia":
+            try:
+                want_restart = bool(body.get("restart_wechat", False))
+                ensure_qt_accessibility_env()
+                data = run_ps_reader(["-WakeUia", "-Scan"], timeout=14)
+                open_chats = data.get("open_chats") or []
+                sessions = data.get("sessions") or []
+                if isinstance(open_chats, dict):
+                    open_chats = [open_chats]
+                if isinstance(sessions, dict):
+                    sessions = [sessions]
+                seen = set()
+                merged = []
+                for item in [*open_chats, *sessions]:
+                    nm = (item.get("name") or "").strip()
+                    if nm and nm not in seen:
+                        seen.add(nm)
+                        merged.append(item)
+                diag = _normalize_wechat_diag(data.get("diag"))
+                restarted = False
+                restart_msg = ""
+                is_uia_active = bool(merged) and diag.get("engine") == "uia"
+                if want_restart and not is_uia_active:
+                    rr = restart_wechat_with_accessibility()
+                    restarted = bool(rr.get("restarted"))
+                    restart_msg = rr.get("message") or rr.get("error") or ""
+                guide = _diag_guidance(diag) if not merged else None
+                LOG.info("wake_uia completed chats=%d engine=%s restarted=%s diag_code=%s", len(merged), diag.get("engine", ""), restarted, diag.get("code", ""))
+                self._send_json({
+                    "ok": True,
+                    "woke": is_uia_active,
+                    "restarted": restarted,
+                    "message": restart_msg,
+                    "wechat_running": bool(data.get("wechat_running")),
+                    "chats": merged,
+                    "diag": diag,
+                    "guidance": guide,
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+
+        if path == "/api/app/relaunch-admin":
+            try:
+                self._send_json(relaunch_as_admin())
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
             return
 
         if path == "/api/wechat/dock":
@@ -2387,11 +2698,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/shutdown":
-            CLOAK.restore_all(mark_released=False)
             self._send_json({"ok": True})
-            STOP_EVENT.set()
-            if SERVER_REF is not None:
-                threading.Thread(target=SERVER_REF.shutdown, daemon=True).start()
+            threading.Thread(target=shutdown_app, args=(False,), daemon=True).start()
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)
@@ -2403,6 +2711,22 @@ def is_port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def shutdown_app(close_ui_window: bool = True) -> None:
+    """Cleanly exit the client: restore cloaked WeChat windows, remove tray icon, close UI window, stop server."""
+    LOG.info("shutdown requested close_ui=%s", close_ui_window)
+    CLOAK.restore_all(mark_released=False)
+    if TRAY_REF is not None:
+        TRAY_REF.stop()
+    if close_ui_window:
+        window_cloak.close_app_window(APP_WIN_TITLE, cached_hwnd=APP_WINDOW_HWND)
+    STOP_EVENT.set()
+    if SERVER_REF is not None:
+        try:
+            SERVER_REF.shutdown()
+        except Exception:
+            pass
+
+
 def open_client_window(url: str, focus_only: bool = False) -> int:
     """Single-instance desktop window launcher: restores/focuses existing app window before ever spawning a new one."""
     global APP_WINDOW_HWND, _LAST_WIN_LAUNCH_AT
@@ -2410,6 +2734,7 @@ def open_client_window(url: str, focus_only: bool = False) -> int:
         existing = window_cloak.focus_app_window(APP_WIN_TITLE, cached_hwnd=APP_WINDOW_HWND)
         if existing:
             APP_WINDOW_HWND = existing
+            window_cloak.set_window_icon(existing, APP_ICON_ICO)
             LOG.info("app window activated existing hwnd=%s", existing)
             return existing
         if focus_only:
@@ -2422,6 +2747,7 @@ def open_client_window(url: str, focus_only: bool = False) -> int:
                 existing = window_cloak.focus_app_window(APP_WIN_TITLE, cached_hwnd=APP_WINDOW_HWND)
                 if existing:
                     APP_WINDOW_HWND = existing
+                    window_cloak.set_window_icon(existing, APP_ICON_ICO)
                     LOG.info("app window activated after launch wait hwnd=%s", existing)
                     return existing
             return 0
@@ -2459,16 +2785,40 @@ def open_client_window(url: str, focus_only: bool = False) -> int:
 
     def _capture_hwnd() -> None:
         global APP_WINDOW_HWND
-        for _ in range(20):
+        for _ in range(24):
             time.sleep(0.25)
             h = window_cloak.find_app_window(APP_WIN_TITLE)
             if h:
                 APP_WINDOW_HWND = h
+                window_cloak.set_window_icon(h, APP_ICON_ICO)
                 LOG.info("app window tracked hwnd=%s", h)
+                # Re-apply once after Edge completes initial page load so titlebar/taskbar icon sticks
+                time.sleep(0.9)
+                if window_cloak.is_window_alive(h):
+                    window_cloak.set_window_icon(h, APP_ICON_ICO)
                 return
 
     threading.Thread(target=_capture_hwnd, daemon=True).start()
     return 0
+
+
+def _window_tray_watcher() -> None:
+    """Detect when user clicks X on the main desktop window; keep running folded in system tray."""
+    global APP_WINDOW_HWND, _TRAY_FOLD_NOTIFIED
+    was_open = False
+    while not STOP_EVENT.is_set():
+        h = APP_WINDOW_HWND
+        alive = bool(h and window_cloak.is_window_alive(h))
+        if alive:
+            was_open = True
+        elif was_open and not STOP_EVENT.is_set():
+            was_open = False
+            APP_WINDOW_HWND = 0
+            LOG.info("app window closed by user; folded to system tray")
+            if TRAY_REF is not None and not _TRAY_FOLD_NOTIFIED:
+                _TRAY_FOLD_NOTIFIED = True
+                TRAY_REF.show_balloon("微信群 AI 助手已折叠到状态栏", "后台监听继续运行，左键托盘图标打开，右键可退出。")
+        STOP_EVENT.wait(0.8)
 
 
 def _activate_running_instance(port: int) -> None:
@@ -2494,7 +2844,7 @@ def _activate_running_instance(port: int) -> None:
 
 
 def main() -> None:
-    global SERVER_REF, _SINGLE_MUTEX_HANDLE
+    global SERVER_REF, TRAY_REF, _SINGLE_MUTEX_HANDLE
     if hasattr(sys.stdout, "reconfigure"):
         try:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -2502,13 +2852,26 @@ def main() -> None:
             pass
 
     no_window = "--no-window" in sys.argv
+    wait_takeover = "--wait-takeover" in sys.argv
     cfg = load_config()
     port = int(cfg.get("port", 8765))
     url = f"http://127.0.0.1:{port}"
 
     # OS-level atomic single-instance lock + port check: never allow duplicate backends or duplicate app windows
     mutex_handle, already_exists = window_cloak.acquire_single_instance_mutex()
+    if wait_takeover and (already_exists or is_port_open(port)):
+        for _ in range(24):
+            if already_exists and mutex_handle:
+                window_cloak.release_single_instance_mutex(mutex_handle)
+                mutex_handle = 0
+            time.sleep(0.25)
+            if not is_port_open(port):
+                mutex_handle, already_exists = window_cloak.acquire_single_instance_mutex()
+                if not already_exists:
+                    break
     if already_exists or is_port_open(port):
+        if mutex_handle:
+            window_cloak.release_single_instance_mutex(mutex_handle)
         if not no_window:
             _activate_running_instance(port)
         return
@@ -2520,6 +2883,17 @@ def main() -> None:
     CLOAK.start()
     SCHEDULER.start()
     REPLIES.start()
+
+    TRAY_REF = tray_icon.TrayIconManager(
+        icon_path=APP_ICON_ICO,
+        tooltip="微信群 AI 助手（左键打开 / 右键退出）",
+        on_open=lambda: open_client_window(url),
+        on_quit=lambda: shutdown_app(close_ui_window=True),
+        on_restore_cloak=lambda: CLOAK.restore_all(mark_released=True),
+        get_cloaked_count=CLOAK.cloaked_count,
+    )
+    TRAY_REF.start()
+    threading.Thread(target=_window_tray_watcher, daemon=True).start()
 
     SERVER_REF = ThreadingHTTPServer(("127.0.0.1", port), AppHandler)
     LOG.info(
@@ -2539,8 +2913,11 @@ def main() -> None:
     finally:
         LOG.info("app shutting down")
         STOP_EVENT.set()
+        if TRAY_REF is not None:
+            TRAY_REF.stop()
         CLOAK.restore_all(mark_released=False)
         SERVER_REF.server_close()
+        window_cloak.release_single_instance_mutex(_SINGLE_MUTEX_HANDLE)
 
 
 if __name__ == "__main__":

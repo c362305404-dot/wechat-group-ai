@@ -114,6 +114,12 @@ if IS_WINDOWS:
     _user32.GetSystemMetrics.restype = ctypes.c_int
     _user32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
     _user32.SystemParametersInfoW.restype = wt.BOOL
+    _user32.SendMessageW.argtypes = [wt.HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    _user32.SendMessageW.restype = ctypes.c_ssize_t
+    _user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    _user32.PostMessageW.restype = wt.BOOL
+    _user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT]
+    _user32.LoadImageW.restype = wt.HANDLE
 
     _kernel32_err = ctypes.WinDLL("kernel32", use_last_error=True)
     _kernel32_err.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
@@ -248,6 +254,56 @@ def acquire_single_instance_mutex(name: str = "Local\\WeChatGroupAI_SingleInstan
     handle = int(_kernel32_err.CreateMutexW(None, False, name) or 0)
     err = ctypes.get_last_error()
     return handle, (err == 183)  # ERROR_ALREADY_EXISTS
+
+
+def release_single_instance_mutex(handle: int) -> None:
+    if IS_WINDOWS and handle:
+        try:
+            _kernel32.CloseHandle(wt.HANDLE(handle))
+        except Exception:
+            pass
+
+
+_APP_ICON_HANDLES: list[int] = []
+
+
+def is_window_alive(hwnd: int) -> bool:
+    return bool(IS_WINDOWS and hwnd and _user32.IsWindow(hwnd))
+
+
+def set_window_icon(hwnd: int, ico_path: Path) -> bool:
+    """Apply app.ico directly to an Edge/Chrome --app HWND (title bar + taskbar icon)."""
+    if not IS_WINDOWS or not hwnd or not _user32.IsWindow(hwnd) or not ico_path.exists():
+        return False
+    try:
+        # IMAGE_ICON=1, LR_LOADFROMFILE=0x10; keep handles alive while app runs so taskbar retains icon
+        h_small = _user32.LoadImageW(None, str(ico_path), 1, 16, 16, 0x10)
+        h_big = _user32.LoadImageW(None, str(ico_path), 1, 48, 48, 0x10)
+        if not h_big:
+            h_big = _user32.LoadImageW(None, str(ico_path), 1, 32, 32, 0x10)
+        if h_small:
+            _user32.SendMessageW(hwnd, 0x0080, 0, int(h_small))  # WM_SETICON ICON_SMALL
+            _APP_ICON_HANDLES.append(int(h_small))
+        if h_big:
+            _user32.SendMessageW(hwnd, 0x0080, 1, int(h_big))    # WM_SETICON ICON_BIG
+            _APP_ICON_HANDLES.append(int(h_big))
+        return bool(h_small or h_big)
+    except Exception:
+        return False
+
+
+def close_app_window(title_exact: str = "微信群 AI 助手", cached_hwnd: int = 0) -> bool:
+    """Gracefully close the app desktop UI window (e.g. when user quits from system tray)."""
+    if not IS_WINDOWS:
+        return False
+    hwnd = cached_hwnd if (cached_hwnd and _user32.IsWindow(cached_hwnd)) else find_app_window(title_exact)
+    if hwnd and _user32.IsWindow(hwnd):
+        try:
+            _user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            return True
+        except Exception:
+            return False
+    return False
 
 
 def _get_window_title(hwnd: int) -> str:

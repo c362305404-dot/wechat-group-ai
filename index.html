@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>微信群 AI 助手</title>
-  <link rel="icon" type="image/png" href="/app_icon.png" />
+  <link rel="icon" type="image/png" href="/app_icon.png?v=241" />
+  <link rel="shortcut icon" href="/favicon.ico?v=241" />
   <style>
     :root {
       --bg: #F5F5F7;
@@ -1942,7 +1943,7 @@
     <aside class="sidebar">
       <div class="sidebar-head">
         <div class="brand">
-          <div class="brand-logo"><img src="/app_icon.png" alt="微信群 AI 助手" /></div>
+          <div class="brand-logo"><img src="/app_icon.png?v=241" alt="微信群 AI 助手" /></div>
           <span class="brand-name">微信群 AI 助手</span>
         </div>
         <div class="wx-badge" id="wxGlobalBadge">
@@ -2963,6 +2964,9 @@
       main_window:           { text: "主窗口", sub: "主窗口 · 切群会停", dot: "main" },
       session_preview_only:  { text: "已暂停", sub: "已暂停 · 请点开群", dot: "warn" },
       not_found:             { text: "未找到群", sub: "微信未见该群", dot: "err" },
+      uipi_admin_mismatch:   { text: "需管理员权限", sub: "权限不匹配 · 点横幅修复", dot: "err" },
+      vision_need_popup:     { text: "需双击弹小窗", sub: "视觉模式 · 请双击群弹小窗", dot: "warn" },
+      qt_uia_dormant:        { text: "控件未唤醒", sub: "无障碍未激活 · 点横幅修复", dot: "warn" },
       legacy_wechat:         { text: "旧版微信 3.x", sub: "需升级 4.0+", dot: "err" },
       wechat_closed:         { text: "微信未开", sub: "请打开电脑微信", dot: "" },
       waiting:               { text: "检测中…", sub: "连接中…", dot: "" }
@@ -3684,6 +3688,12 @@
           hideBanner();
         } else if (grp.mode === "legacy_wechat") {
           showBanner("err", "当前是旧版微信 3.x，需升级到微信 4.0+ 才能读取群消息。", [{ label: "下载微信 4.0+ ↗", href: "https://pc.weixin.qq.com/", primary: true }]);
+        } else if (grp.mode === "uipi_admin_mismatch") {
+          showBanner("err", "电脑微信正以管理员权限运行，被 Windows 拦截无法读取窗口。", [{ label: "以管理员身份重启助手", primary: true, onClick: relaunchAsAdmin }]);
+        } else if (grp.mode === "vision_need_popup") {
+          showBanner("warn", `当前已自动启用「视觉兼容模式」：请在微信双击「${grp.name}」弹小窗同步，或尝试软渲重开微信切原生模式。`, [{ label: "软渲重开微信", primary: true, onClick: () => wakeWeChatUia("", "", true) }, { label: "看 2 步动图", onClick: openDockGuidePopover }]);
+        } else if (grp.mode === "qt_uia_dormant") {
+          showBanner("warn", "已看到微信窗口，但微信 4.x 无障碍控件树尚未激活。", [{ label: "写入配置并重开微信", primary: true, onClick: () => wakeWeChatUia("", "", true) }, { label: "升级微信 4.2+ ↗", href: "https://pc.weixin.qq.com/" }]);
         } else if (grp.mode === "wechat_closed") {
           showBanner("warn", "电脑微信尚未打开，打开后自动恢复同步与定时任务。", [{ label: "启动电脑微信", primary: true, onClick: launchWeChat }]);
         } else if (grp.mode === "independent_minimized") {
@@ -4407,6 +4417,79 @@
     }
     function stopObRecheck() { if (obAutoRecheckTimer) { clearInterval(obAutoRecheckTimer); obAutoRecheckTimer = null; } }
 
+    async function relaunchAsAdmin() {
+      showToast("请在系统弹窗点「是」授权，重启后自动重连…");
+      try {
+        const res = await fetch("/api/app/relaunch-admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const out = await res.json();
+        if (!out.ok) { showToast(out.error || "重启失败", true); return; }
+        let tries = 0;
+        const pollBack = setInterval(async () => {
+          tries++;
+          if (tries > 24) { clearInterval(pollBack); return; }
+          try {
+            const r = await fetch("/api/state");
+            if (r.ok) { clearInterval(pollBack); location.reload(); }
+          } catch {}
+        }, 500);
+      } catch (err) {
+        showToast("请求失败：" + err.message, true);
+      }
+    }
+
+    async function wakeWeChatUia(gridId = "", target = "", restartWechat = false) {
+      showToast(restartWechat ? "正在以软件渲染模式重开电脑微信…" : "正在尝试唤醒微信无障碍控件树…");
+      try {
+        const res = await fetch("/api/wechat/wake-uia", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ restart_wechat: !!restartWechat })
+        });
+        const out = await res.json();
+        if (!out.ok) { showToast(out.error || "操作失败", true); return; }
+        if (out.woke) {
+          showToast(`已切回原生模式，读到 ${(out.chats || []).length} 个会话`);
+        } else if (out.restarted) {
+          showToast(out.message || "已软渲重开微信，请登录后点「重新检测」");
+        } else {
+          showToast("当前将自动使用视觉兼容模式，双击微信群弹小窗即可读取");
+        }
+        if (gridId) {
+          const el = document.getElementById(gridId);
+          if (el) setTimeout(() => loadScanInto(el, target), out.restarted ? 3000 : 200);
+        } else {
+          fetchState();
+        }
+      } catch (err) {
+        showToast("操作失败：" + err.message, true);
+      }
+    }
+
+    function renderDiagActionsHtml(action, gridId, target) {
+      if (action === "relaunch_admin") {
+        const retryBtn = gridId ? `<button class="btn" type="button" onclick="loadScanInto(document.getElementById('${gridId}'), '${target}')">重新检测</button>` : "";
+        return `<div class="test-box-actions"><button class="btn primary" type="button" onclick="relaunchAsAdmin()">以管理员身份重启助手</button>${retryBtn}</div>`;
+      }
+      if (action === "vision_need_popup") {
+        const retryBtn = gridId ? `<button class="btn primary" type="button" onclick="loadScanInto(document.getElementById('${gridId}'), '${target}')">重新检测</button>` : "";
+        return `<div class="test-box-actions">${retryBtn}<button class="btn" type="button" onclick="wakeWeChatUia('${gridId || ""}', '${target || ""}', true)">软渲重开微信（尝试原生模式）</button></div>`;
+      }
+      if (action === "wake_uia") {
+        const retryBtn = gridId ? `<button class="btn" type="button" onclick="loadScanInto(document.getElementById('${gridId}'), '${target}')">重新检测</button>` : "";
+        return `<div class="test-box-actions"><button class="btn primary" type="button" onclick="wakeWeChatUia('${gridId || ""}', '${target || ""}', true)">软渲重开微信（尝试原生模式）</button>${retryBtn}<a class="btn" href="https://pc.weixin.qq.com/" target="_blank">升级微信 4.2+ ↗</a></div>`;
+      }
+      if (action === "download_wechat4") {
+        return `<div class="test-box-actions"><a class="btn primary" href="https://pc.weixin.qq.com/" target="_blank">下载微信 4.0+ ↗</a></div>`;
+      }
+      if (action === "launch_wechat") {
+        return `<div class="test-box-actions"><button class="btn primary" type="button" onclick="launchWeChat()">启动电脑微信</button></div>`;
+      }
+      if (gridId) {
+        return `<div class="test-box-actions"><button class="btn" type="button" onclick="loadScanInto(document.getElementById('${gridId}'), '${target}')">重新检测</button></div>`;
+      }
+      return "";
+    }
+
     async function loadScanInto(gridEl, target) {
       gridEl.innerHTML = `<span style="font-size:12.5px;color:var(--text-2)">正在自动读取电脑微信中的群聊…</span>`;
       try {
@@ -4419,12 +4502,29 @@
           return;
         }
         const chats = out.chats || [];
-        if (!chats.length) { gridEl.innerHTML = `<span style="font-size:12.5px;color:var(--text-2)">未读到会话，请展开电脑微信主窗口或群聊小窗。</span>`; return; }
-        gridEl.innerHTML = chats.map(c => {
+        if (!chats.length) {
+          const g = out.guidance;
+          if (g && g.message) {
+            const lvl = g.level === "warn" ? "warn" : "err";
+            const detHtml = g.detail ? `<div style="margin-top:6px;font-size:11px;opacity:.75;font-family:ui-monospace,Consolas,monospace;word-break:break-all">诊断：${esc(g.detail)}</div>` : "";
+            gridEl.innerHTML = `<div class="test-box show ${lvl}" style="width:100%;margin-top:0">${esc(g.message)}${detHtml}${renderDiagActionsHtml(g.action, gridEl.id, target)}</div>`;
+          } else {
+            gridEl.innerHTML = `<span style="font-size:12.5px;color:var(--text-2)">未读到会话，请展开电脑微信主窗口或群聊小窗。</span>`;
+          }
+          return;
+        }
+        const chipsHtml = chats.map(c => {
           const isOpen = c.source === "independent_window" || c.source === "main_window";
-          const tag = c.source === "independent_window" ? "独立小窗" : (c.source === "main_window" ? "当前打开" : "在列表");
+          const tag = c.source === "independent_window"
+            ? (c.engine === "vision_ocr" ? "独立小窗 · 视觉" : "独立小窗")
+            : (c.source === "main_window" ? "当前打开" : "在列表");
           return `<button type="button" class="ob-group-chip ${target === "ob" && obPickedGroup === c.name ? "selected" : ""}" data-scan-pick="${esc(c.name)}" data-scan-target="${target}"><span class="dot ${isOpen ? "live" : ""}"></span><span>${esc(c.name)}</span><span class="ob-chip-tag">${tag}</span></button>`;
         }).join("");
+        const isVisActive = out.diag && out.diag.engine === "vision_ocr";
+        const visBar = isVisActive
+          ? `<div style="width:100%;margin-top:6px;font-size:12px;color:var(--text-2);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>已自动使用视觉兼容模式（直接可用，想读主窗口全部列表可尝试软渲重开微信）</span><button type="button" class="btn" style="height:26px;padding:0 10px;font-size:11.5px" onclick="wakeWeChatUia('${gridEl.id}', '${target}', true)">软渲重开微信</button></div>`
+          : "";
+        gridEl.innerHTML = chipsHtml + visBar;
       } catch (err) {
         gridEl.innerHTML = `<span style="font-size:12.5px;color:var(--red)">扫描失败：${esc(err.message)}</span>`;
       }
@@ -4436,7 +4536,12 @@
       const res = await fetch("/api/groups/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: groupName }) });
       const out = await res.json();
       boxEl.className = `test-box show ${out.level === "ok" ? "ok" : (out.level === "warn" ? "warn" : "err")}`;
-      boxEl.textContent = out.message || out.error || "检测完成";
+      const msgHtml = esc(out.message || out.error || "检测完成");
+      const detHtml = out.detail ? `<div style="margin-top:6px;font-size:11px;opacity:.75;font-family:ui-monospace,Consolas,monospace;word-break:break-all">诊断：${esc(out.detail)}</div>` : "";
+      const gridId = isOb ? "obScanGrid" : "modalScanGrid";
+      const target = isOb ? "ob" : "modal";
+      const actionHtml = (out.action && out.action !== "rescan") ? renderDiagActionsHtml(out.action, gridId, target) : "";
+      boxEl.innerHTML = msgHtml + detHtml + actionHtml;
       if (isOb) {
         obPickedGroup = groupName;
         document.getElementById("obStep1NextBtn").disabled = !groupName;

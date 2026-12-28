@@ -1,7 +1,7 @@
 ﻿; 微信群 AI 助手 - Windows 标准安装包脚本 (Inno Setup 6)
 #define MyAppName "微信群 AI 助手"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.4.0"
+  #define MyAppVersion "2.4.1"
 #endif
 #define MyAppPublisher "WeChat Group AI"
 #define MyAppExeName "WeChatGroupAI.exe"
@@ -18,7 +18,8 @@ PrivilegesRequired=lowest
 OutputDir=release
 OutputBaseFilename=WeChatGroupAI-Setup-v{#MyAppVersion}
 SetupIconFile=app.ico
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\app.ico
+ChangesAssociations=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -66,19 +67,23 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescripti
 
 [Files]
 Source: "dist\WeChatGroupAI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "小白3分钟操作手册.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 Name: "{autoprograms}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "立即启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure SHChangeNotify(wEventId: Longint; uFlags: Cardinal; dwItem1, dwItem2: Longint);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
 function InitializeSetup(): Boolean;
 var
   ResultCode: Integer;
@@ -86,6 +91,18 @@ begin
   // Quietly stop any running instance before upgrading
   Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    // Flush Windows Shell & Desktop icon cache so updated app.ico appears immediately
+    SHChangeNotify($08000000, $0000, 0, 0);
+    Exec('ie4uinit.exe', '-show', '', SW_HIDE, ewNoWait, ResultCode);
+  end;
 end;
 
 function InitializeUninstall(): Boolean;

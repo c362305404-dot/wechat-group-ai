@@ -27,7 +27,7 @@
 </h3>
 
 <p>
-  <a href="https://github.com/c362305404-dot/wechat-group-ai/releases/latest"><b>📥 Download Windows Installer (v2.4.0 · ~15 MB · No Python Required)</b></a>
+  <a href="https://github.com/c362305404-dot/wechat-group-ai/releases/latest"><b>📥 Download Windows Installer (v2.4.1 · ~15 MB · No Python Required)</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/c362305404-dot/wechat-group-ai/issues"><b>💬 Issues &amp; Feature Requests</b></a>
 </p>
@@ -47,8 +47,8 @@ Busy WeChat groups and 1-on-1 client chats bury quotes, specs, action items, and
 
 | Dimension | Hook-Based WeChat Bots | Manual Copy-Paste to ChatGPT | **WeChat Group AI (v2.4)** |
 | :--- | :--- | :--- | :--- |
-| **Account Safety** | High ban risk (DLL injection / protocol reverse) | Safe | **Zero-Hook** (Official Windows UIA + Clipboard, never touches `.db`/`.dat`) |
-| **Background Sync** | Fragile protocol sessions | Manual copy-paste | **True Stealth Cloaking** (hidden off-screen & taskbar, 1-click summon) |
+| **Account Safety** | High ban risk (DLL injection / protocol reverse) | Safe | **Zero-Hook Dual Engine** (Native UIA Primary + Vision OCR Auto-Fallback, zero memory patching) |
+| **Background Sync** | Fragile protocol sessions | Manual copy-paste | **Native Windows Tray + Stealth Cloaking** (close-to-tray by default, right-click menu to quit) |
 | **Smart Bots & KB** | Rigid keyword regex, high hallucination risk | No live listener | **Smart Agent Bots**: Persona + Local PDF/Office/Q&A KB + Live Sandbox + **Silent Fallback on Unknowns** |
 | **Scheduled Broadcasts** | Paid third-party SaaS | Manual forwarding | **Multi-Group Scheduled Messaging & AI Briefings** with natural human WeChat tone |
 | **Files, Images & Senders** | Breaks on encrypted `.dat` | Tedious uploads | **Auto PDF/Office parsing + Direct Multimodal Vision / Offline OCR + Exact DM & Group Senders** |
